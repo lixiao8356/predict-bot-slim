@@ -1,0 +1,1987 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PREDICT.DIP 控制台</title>
+  <style>
+    :root {
+      --bg: #F6F7F9;
+      --bg-2: #FBFBFC;
+      --panel: #FFFFFF;
+      --panel-2: #FCFCFD;
+      --line: #E5E7EB;
+      --line-soft: #ECEEF2;
+      --text: #111827;
+      --muted: #6B7280;
+      --dim: #7B8794;
+      --accent: #1E3A5F;
+      --accent-2: #274B78;
+      --green: #2E7D5B;
+      --red: #C45C5C;
+      --amber: #B7791F;
+      --radius: 10px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
+      --shadow: 0 1px 2px rgba(17,24,39,.04);
+      --input-bg: #FFFFFF;
+      --input-border: #D8DCE3;
+      --soft-bg: #F8FAFC;
+    }
+    html[data-theme="dark"] {
+      --bg: #14181D;
+      --bg-2: #191E24;
+      --panel: #1B2027;
+      --panel-2: #1F252D;
+      --line: #2C333D;
+      --line-soft: #313944;
+      --text: #E7E9EC;
+      --muted: #A0A8B3;
+      --dim: #8A939F;
+      --accent: #7FA6D6;
+      --accent-2: #96B7DF;
+      --green: #6BC79A;
+      --red: #E08A8A;
+      --amber: #E2B46A;
+      --shadow: none;
+      --input-bg: #161A20;
+      --input-border: #363E49;
+      --soft-bg: #181D24;
+    }
+    * { box-sizing: border-box; }
+    html { color-scheme: light; }
+    html[data-theme="dark"] { color-scheme: dark; }
+    html, body { margin: 0; padding: 0; max-width: 100%; overflow-x: hidden; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 13px; }
+    body { min-height: 100vh; background: var(--bg); }
+    button, input, select { font: inherit; }
+    button { cursor: pointer; }
+    code, .mono { font-family: var(--mono); }
+    .mono, .num, .v, td.num, th.num, .book-row, .clock, input[type="number"], .kpi-value, .status-row .v { font-variant-numeric: tabular-nums; }
+    .hidden { display: none !important; }
+    .muted { color: var(--muted); }
+    .dim { color: var(--dim); }
+    .green { color: var(--green); }
+    .red { color: var(--red); }
+    .amber { color: var(--amber); }
+    .blue { color: var(--accent); }
+    .wrap { width: 100%; max-width: 1500px; min-width: 0; margin: 0 auto; padding: 18px 20px 32px; }
+
+    /* 顶栏 */
+    .topbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 4px 0 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+    .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .brand-logo { width: 36px; height: 36px; border-radius: 8px; display: grid; place-items: center; background: var(--accent); color: #fff; font-weight: 800; font-size: 13px; letter-spacing: -.2px; flex: 0 0 auto; }
+    .brand h1 { margin: 0; font-size: 20px; letter-spacing: .2px; color: var(--text); font-weight: 750; }
+    .brand h1 span { color: var(--muted); font-weight: 650; }
+    .brand-sub { margin-top: 4px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: transparent; font-size: 11px; color: var(--muted); white-space: nowrap; }
+    .pill.ok { border-color: rgba(46,125,91,.2); color: var(--green); background: rgba(46,125,91,.04); }
+    .pill.warn { border-color: rgba(183,121,31,.2); color: var(--amber); background: rgba(183,121,31,.04); }
+    .pill.bad { border-color: rgba(196,92,92,.2); color: var(--red); background: rgba(196,92,92,.04); }
+    .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; display: inline-block; }
+    .dot.breath { background: #3a9d6f; box-shadow: 0 0 0 rgba(58,157,111,.45); animation: breathe 1.8s ease-in-out infinite; }
+    @keyframes breathe { 0%,100% { box-shadow: 0 0 0 0 rgba(58,157,111,.35); opacity: .7; } 50% { box-shadow: 0 0 0 4px rgba(58,157,111,.06); opacity: 1; } }
+    .top-actions { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+    .top-action-main { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; min-width: 160px; }
+    .toggle-error { min-height: 16px; font-size: 11px; line-height: 1.4; color: var(--red); text-align: right; max-width: 320px; overflow-wrap: anywhere; }
+    .toggle-notice { min-height: 18px; padding: 2px 0; font-size: 11px; line-height: 1.4; color: var(--green); opacity: 0; transform: translateY(-2px); transition: opacity .18s ease, transform .18s ease; white-space: nowrap; }
+    .toggle-notice.show { opacity: 1; transform: translateY(0); }
+    .toggle-notice.error { color: var(--red); }
+    .clock { color: var(--dim); font-family: var(--mono); font-size: 11px; align-self: center; font-variant-numeric: tabular-nums; }
+    .theme-toggle { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 7px; padding: 6px 10px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+    .theme-toggle:hover { color: var(--text); border-color: #C9CFD8; background: var(--soft-bg); }
+
+    /* 顶部指标带：细线分隔，低噪 */
+    .top-status-bar { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; margin: 14px 0 16px; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); overflow: visible; }
+    .status-card { display: flex; flex-direction: column; justify-content: flex-start; padding: 12px 14px; min-width: 0; min-height: 0; height: auto; overflow: visible; background: transparent; border: 0; border-right: 1px solid var(--line); border-radius: 0; }
+    .status-card:last-child { border-right: 0; }
+    .status-card .label { font-size: 10px; color: var(--dim); letter-spacing: .4px; margin-bottom: 5px; min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .status-card .value { display: block; font-size: 13px; font-weight: 700; line-height: 1.45; color: var(--text); min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+    .status-card .sub { display: block; margin-top: 4px; font-size: 10.5px; color: var(--muted); line-height: 1.45; min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .status-card.neutral .value { color: var(--muted); }
+    .status-card.neutral .sub { color: var(--dim); }
+    .status-card.risk-active { background: rgba(183,121,31,.04); }
+    .status-card.risk-active .value { color: var(--amber); }
+    .status-card.risk-breaker { background: rgba(196,92,92,.04); }
+    .status-card.risk-breaker .value { color: var(--red); }
+
+    /* 布局：12 列响应式网格（桌面左 7 / 右 5，<=1280px 单列） */
+    .grid-main { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 12px; align-items: start; min-width: 0; }
+    .grid-main > .col-main { grid-column: span 7; min-width: 0; }
+    .grid-main > .col-side { grid-column: span 5; min-width: 0; }
+    .col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+    .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: visible; min-width: 0; max-width: 100%; box-shadow: var(--shadow); }
+    .market-head-meta { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+    .pill.bjt-pill { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+    .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 14px; border-bottom: 1px solid var(--line); background: transparent; border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0; flex-wrap: wrap; }
+    .panel-head h2 { margin: 0; font-size: 13px; font-weight: 650; display: flex; align-items: center; gap: 7px; color: var(--text); }
+    .panel-head h2 .ico { color: #7B8794; font-size: 12px; }
+    .panel-body { padding: 13px 14px 14px; overflow: visible; }
+    .rules-stack { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+    .rule-panel .panel-body { padding-top: 12px; }
+    .btn { border: 1px solid var(--line); color: var(--text); background: var(--panel); border-radius: 8px; padding: 7px 12px; font-weight: 650; transition: background-color .15s ease, border-color .15s ease, color .15s ease; }
+    .btn:hover:not(:disabled) { border-color: #C9CFD8; background: var(--soft-bg); }
+    .btn:disabled { opacity: .55; cursor: not-allowed; }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #FFFFFF; }
+    .btn.primary:hover:not(:disabled) { background: #24456F; border-color: #24456F; }
+    .btn.start { background: var(--accent); border-color: var(--accent); color: #FFFFFF; min-width: 152px; }
+    .btn.start:hover:not(:disabled) { background: #24456F; border-color: #24456F; }
+    .btn.stop { background: #FFF8F6; border-color: #EBCFC9; color: #B45454; min-width: 152px; }
+    .btn.stop:hover:not(:disabled) { background: #FFF2EF; border-color: #E2B9B1; }
+    .btn-state { display: inline-flex; align-items: center; gap: 8px; justify-content: center; }
+    .btn.success { background: #F5FAF7; border-color: #CFE3D8; color: #2E7D5B; }
+    .btn.danger { background: #FCF7F7; border-color: #EBCFCF; color: #B45454; }
+    .btn.small { padding: 5px 9px; font-size: 11.5px; border-radius: 7px; }
+    html[data-theme="dark"] .btn:hover:not(:disabled) { border-color: #465161; background: #232933; }
+    html[data-theme="dark"] .btn.primary, html[data-theme="dark"] .btn.start { background: #3A5E86; border-color: #3A5E86; color: #F3F6F9; }
+    html[data-theme="dark"] .btn.primary:hover:not(:disabled), html[data-theme="dark"] .btn.start:hover:not(:disabled) { background: #446C98; border-color: #446C98; }
+    html[data-theme="dark"] .btn.stop { background: rgba(176,92,92,.12); border-color: rgba(224,138,138,.35); color: #E7A6A6; }
+    html[data-theme="dark"] .btn.success { background: rgba(107,199,154,.08); border-color: rgba(107,199,154,.25); color: #7DD6A8; }
+    html[data-theme="dark"] .btn.danger { background: rgba(224,138,138,.08); border-color: rgba(224,138,138,.25); color: #E7A6A6; }
+
+    /* 时间轴 */
+    .timeline-meta { display: flex; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 11.5px; margin-bottom: 8px; flex-wrap: wrap; }
+    .timeline-track { position: relative; height: 22px; border-radius: 7px; overflow: hidden; background: var(--bg-2); border: 1px solid var(--line); display: flex; }
+    .timeline-seg { height: 100%; display: flex; align-items: center; justify-content: center; font-size: 10px; color: rgba(255,255,255,.75); border-right: 1px solid rgba(0,0,0,.35); overflow: hidden; white-space: nowrap; }
+    .timeline-seg.entry { background: rgba(46,213,138,.24); }
+    .timeline-seg.entry+stop { background: rgba(243,179,76,.28); }
+    .timeline-seg.stop { background: rgba(243,179,76,.3); }
+    .timeline-seg.manage { background: rgba(77,163,255,.18); }
+    .timeline-seg.entry+stop, .timeline-seg.entry\+stop { background: linear-gradient(90deg, rgba(46,213,138,.25), rgba(243,179,76,.3)); }
+    .timeline-seg.active { box-shadow: inset 0 0 0 1px rgba(255,255,255,.45); color: #fff; font-weight: 700; }
+    .timeline-progress { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; box-shadow: 0 0 8px rgba(255,255,255,.8); pointer-events: none; }
+
+    /* 盘口 / 数据卡 */
+    .kv-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; min-width: 0; }
+    .kv { background: var(--soft-bg); border: 1px solid var(--line-soft); border-radius: 8px; padding: 8px 9px; min-width: 0; }
+    .kv .k { color: var(--dim); font-size: 10px; letter-spacing: .2px; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .kv .v { font-family: var(--mono); font-size: 12.5px; font-weight: 650; overflow-wrap: anywhere; color: var(--text); font-variant-numeric: tabular-nums; }
+    .book-details { margin-top: 3px; min-width: 0; }
+    .book-details > summary { cursor: pointer; color: var(--muted); font-size: 11px; padding: 4px 0; user-select: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .book-details > summary:hover { color: var(--text); }
+    .book-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; padding: 2px 0; border-bottom: 1px dashed rgba(255,255,255,.06); font-family: var(--mono); font-size: 11px; line-height: 1.35; align-items: center; }
+    .book-row.book-head { padding: 3px 0; border-bottom: 1px solid rgba(255,255,255,.09); font-family: var(--sans); }
+    .book-row:last-child { border-bottom: 0; }
+
+    /* 规则表单：minmax(260px, 1fr) 自动换行，表单统一 2 列 */
+    .rules-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; align-items: start; min-width: 0; }
+    .rule-card { background: transparent; border: 0; border-radius: 0; padding: 0; min-width: 0; }
+    .rule-card h3 { margin: 0; font-size: 12px; font-weight: 650; display: flex; align-items: center; gap: 8px; color: var(--text); flex-wrap: wrap; }
+    .rule-card h3 .tag { font-size: 10px; font-weight: 500; color: var(--dim); border: 0; padding: 0; white-space: nowrap; }
+    .card-save { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+    .save-state { font-size: 10.5px; color: var(--dim); white-space: nowrap; }
+    .save-state.dirty { color: #B7791F; }
+    .save-state.saved { color: var(--green); }
+    .save-feedback { min-height: 16px; margin-top: 8px; font-size: 11px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
+    .save-feedback.error { color: var(--red); }
+    .save-feedback.ok { color: var(--green); }
+    .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; min-width: 0; }
+    .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .field.full { grid-column: 1 / -1; }
+    .field label { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .field label .key { display: none; }
+    .field input[type="text"], .field input[type="number"], .field select {
+      width: 100%; min-width: 0; background: var(--input-bg); color: var(--text); border: 1px solid var(--input-border); border-radius: 7px; padding: 7px 9px; outline: none; min-height: 32px; font-variant-numeric: tabular-nums;
+    }
+    .field input:focus, .field select:focus { border-color: #8FA6C2; box-shadow: 0 0 0 2px rgba(30,58,95,.06); }
+    .field input:disabled, .field select:disabled { opacity: .52; cursor: not-allowed; background: var(--soft-bg); }
+    .field.check { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; background: var(--soft-bg); border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; min-height: 32px; }
+    .field.check label { flex: 1 1 auto; min-width: 0; display: block; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .field.check input { flex: 0 0 auto; width: 15px; height: 15px; accent-color: var(--accent); }
+    .field.secondary-param { transition: opacity .15s ease; }
+    .field.secondary-param.weakened { opacity: .46; }
+    .field.secondary-param.weakened label { color: var(--dim); }
+    .hint-line { margin-top: 8px; padding: 0; border: 0; background: transparent; color: #708096; font-size: 10.5px; line-height: 1.5; overflow-wrap: anywhere; }
+    .seg { display: inline-flex; border: 1px solid #243042; background: #0f1622; border-radius: 7px; padding: 2px; gap: 2px; }
+    .seg button { border: 0; background: transparent; color: #8a98aa; padding: 5px 8px; border-radius: 5px; font-size: 10.5px; font-weight: 650; }
+    .seg button.active { background: #355f90; color: #edf4fb; }
+    .seg button:disabled { opacity: .45; cursor: not-allowed; }
+    .fold-note { margin-top: 8px; padding: 0; border: 0; color: #8f9aac; background: transparent; font-size: 10.5px; line-height: 1.55; }
+    .tp-sl-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; margin-top: 10px; min-width: 0; }
+    .tp-sl-fields.folded { display: none; }
+    .stair-details { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+    .stair-details.folded { display: none; }
+    .form-foot { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+    .inline-msg { font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; color: #7f8da0; }
+    .inline-msg.error { color: #d98989; }
+    .inline-msg.ok { color: #7dc79f; }
+
+    /* 手工交易 */
+    .manual-market { display: flex; gap: 8px; align-items: flex-start; justify-content: space-between; background: transparent; border: 0; border-radius: 0; padding: 0 0 10px; margin-bottom: 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap; min-width: 0; }
+    .manual-market > div:first-child { min-width: 0; }
+    #manualMarketTitle, #manualPositionHint { overflow-wrap: anywhere; }
+    #manualCooldownHint { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .manual-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; margin-bottom: 10px; min-width: 0; }
+    .manual-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
+    .manual-action-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .manual-action-col .btn { width: 100%; padding: 9px 10px; font-size: 12.5px; }
+    .manual-error { font-size: 11px; line-height: 1.45; min-height: 16px; color: #d98989; overflow-wrap: anywhere; }
+    .manual-error.ok { color: #7dc79f; }
+    .manual-tip { color: #6f7f93; font-size: 10.5px; line-height: 1.5; margin-top: 8px; }
+
+    /* 表格 */
+    .table-wrap { overflow: auto; max-height: 290px; max-width: 100%; min-width: 0; }
+    table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+    th, td { padding: 7px 8px; text-align: left; border-bottom: 1px solid rgba(255,255,255,.055); white-space: nowrap; }
+    th { color: var(--dim); font-weight: 600; font-size: 10px; text-transform: uppercase; letter-spacing: .5px; position: sticky; top: 0; background: var(--panel); }
+    td.num, th.num { text-align: right; font-family: var(--mono); }
+    tr:last-child td { border-bottom: 0; }
+    .empty { color: var(--dim); padding: 18px 6px; text-align: center; font-size: 11.5px; }
+
+    /* 日志 */
+    .logs { display: flex; flex-direction: column; gap: 5px; max-height: 340px; overflow: auto; }
+    .log-line { display: grid; grid-template-columns: 58px 54px 1fr; gap: 7px; align-items: start; padding: 6px 0; border-bottom: 1px solid var(--line-soft); background: transparent; font-size: 11px; line-height: 1.45; }
+    .log-line .t { color: var(--dim); font-family: var(--mono); font-size: 10px; }
+    .log-line .cat { color: var(--accent); font-size: 10px; }
+    .log-line .m { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .log-line.error .m { color: var(--red); }
+    .log-line.warning .m { color: var(--amber); }
+    .log-line.success .m { color: var(--green); }
+    .status-list { display: flex; flex-direction: column; gap: 6px; }
+    .status-row { display: flex; justify-content: space-between; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line-soft); background: transparent; border-radius: 0; font-size: 11.5px; min-width: 0; }
+    .status-row:last-child { border-bottom: 0; }
+    .status-row .k { flex: 0 0 auto; color: var(--muted); }
+    .status-row .v { min-width: 0; font-family: var(--mono); text-align: right; overflow-wrap: anywhere; }
+    .toast { position: fixed; right: 16px; bottom: 16px; z-index: 50; max-width: 420px; background: #182338; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; font-size: 12px; box-shadow: 0 10px 40px rgba(0,0,0,.45); opacity: 0; transform: translateY(6px); transition: .18s ease; pointer-events: none; }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    @media (max-width: 1280px) {
+      .grid-main { grid-template-columns: minmax(0, 1fr); }
+      .grid-main > .col-main, .grid-main > .col-side { grid-column: 1 / -1; }
+    }
+    @media (max-width: 1180px) {
+      .top-status-bar { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .status-card:nth-child(3) { border-right: 0; }
+      .status-card:nth-child(1), .status-card:nth-child(2), .status-card:nth-child(3) { border-bottom: 1px solid var(--line); }
+    }
+    @media (max-width: 760px) {
+      .top-status-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .status-card:nth-child(3) { border-right: 1px solid var(--line); }
+      .status-card:nth-child(2n) { border-right: 0; }
+      .status-card:nth-child(1), .status-card:nth-child(2), .status-card:nth-child(3), .status-card:nth-child(4) { border-bottom: 1px solid var(--line); }
+      .kv-grid { grid-template-columns: 1fr 1fr; }
+      .manual-actions { grid-template-columns: 1fr; }
+      .wrap { padding: 12px 12px 24px; }
+    }
+    @media (max-width: 380px) {
+      .rules-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <!-- 顶部标题 + 主开关 -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">PD</div>
+      <div>
+        <h1>PREDICT<span>.DIP</span> 控制台</h1>
+        <div class="brand-sub">
+          <span class="pill" id="statusMode">DRY_RUN</span>
+          <span class="pill" id="statusSource">等待行情</span>
+          <span class="pill" id="statusRunning"><span class="dot"></span> 自动交易已停止</span>
+          <span class="pill" id="statusPhase">等待市场</span>
+          <span class="clock" id="serverClock" title="北京时间（Asia/Shanghai, UTC+8）">--:--:-- BJT</span>
+        </div>
+      </div>
+    </div>
+    <div class="top-actions">
+      <div class="top-action-main">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="toggle-notice" id="toggleNotice" aria-live="polite"></span>
+          <button type="button" class="btn start" id="toggleBtn"><span class="btn-state" id="toggleBtnLabel">启动自动交易</span></button>
+        </div>
+        <div class="toggle-error" id="toggleError"></div>
+      </div>
+      <button type="button" class="theme-toggle" id="themeToggleBtn" title="切换浅色/深空灰主题">深空灰</button>
+      <button type="button" class="btn small" id="refreshBtn">刷新状态</button>
+    </div>
+  </header>
+
+  <!-- 顶部状态条：周期 / 布林中轨相对位置 / 资金管理 / 冷却 / 熔断 -->
+  <section class="top-status-bar" id="topStatusBar" aria-label="顶部状态条">
+    <div class="status-card" id="statusTimeframeCard">
+      <div class="label">周期 / Timeframe</div>
+      <div class="value" id="statusTimeframe">5m</div>
+      <div class="sub" id="statusTimeframeSub">有效止损窗 —</div>
+    </div>
+    <div class="status-card neutral" id="statusBollCard">
+      <div class="label">布林中轨相对位置</div>
+      <div class="value" id="statusBoll">布林过滤：已关闭</div>
+      <div class="sub" id="statusBollSub">未启用布林过滤；如需方向过滤请开启布林带</div>
+    </div>
+    <div class="status-card" id="statusMoneyCard">
+      <div class="label">资金管理 / 档位 / 下单金额</div>
+      <div class="value" id="statusMoney">FLAT · 档位 1 · — USDT</div>
+      <div class="sub" id="statusMoneySub">固定金额模式</div>
+    </div>
+    <div class="status-card" id="statusCooldownCard">
+      <div class="label">冷却提示</div>
+      <div class="value" id="statusCooldown">冷却：无</div>
+      <div class="sub" id="statusCooldownSub">拒单 / 份额不足 120s 冷却均不会推进楼梯档位</div>
+    </div>
+    <div class="status-card" id="statusBreakerCard">
+      <div class="label">日内熔断 / 风险</div>
+      <div class="value" id="statusBreaker">熔断：正常</div>
+      <div class="sub" id="statusBreakerSub">当日盈亏 0.0000 / 上限 -20.00 USDT</div>
+    </div>
+  </section>
+
+  <div class="grid-main">
+    <div class="col col-main">
+      <!-- 市场 / 时间轴 / 盘口 -->
+      <section class="panel" id="marketPanel">
+        <div class="panel-head">
+          <h2><span class="ico">◉</span> 当前市场与时间轴</h2>
+          <div class="market-head-meta">
+            <span class="pill bjt-pill mono" id="marketBjtRange" title="北京时间（Asia/Shanghai, UTC+8）市场起止区间">北京时间 —</span>
+            <span class="muted mono" id="marketIdLabel" title="原市场编号">—</span>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div class="timeline-meta">
+            <span id="marketTitle">等待市场数据…</span>
+            <span id="timelineText">—</span>
+          </div>
+          <div class="timeline-track" id="timelineSegments"></div>
+          <div style="height:10px"></div>
+          <div class="kv-grid" id="marketStats">
+            <div class="kv"><div class="k">YES 买一 / 卖一</div><div class="v" id="statYes">—</div></div>
+            <div class="kv"><div class="k">NO 买一 / 卖一</div><div class="v" id="statNo">—</div></div>
+            <div class="kv"><div class="k">价差 / 深度</div><div class="v" id="statDepth">—</div></div>
+            <div class="kv"><div class="k">最近原因 / 跳过码</div><div class="v" id="statReason" style="font-family:var(--sans);font-weight:500">—</div></div>
+          </div>
+          <div style="height:6px"></div>
+          <details class="book-details" id="bookDetails" open>
+            <summary>盘口明细（Bid / Ask，点击折叠 / 展开）</summary>
+            <div class="book-row book-head"><span class="muted">方向</span><span class="muted">价格</span><span class="muted">数量</span></div>
+            <div id="bookRows"></div>
+          </details>
+        </div>
+      </section>
+
+      <!-- 手工交易：靠近市场区 -->
+      <section class="panel" id="manualPanel">
+        <div class="panel-head">
+          <h2><span class="ico">✋</span> 手工交易 <span class="tag muted">client_request_id 幂等 + 每市场短互斥</span></h2>
+          <span class="pill" id="manualMarketPill">当前市场 —</span>
+        </div>
+        <div class="panel-body">
+          <div class="manual-market">
+            <div>
+              <div style="font-weight:650" id="manualMarketTitle">等待市场数据…</div>
+              <div class="dim" id="manualPositionHint" style="margin-top:3px">当前无持仓</div>
+            </div>
+            <div class="mono muted" id="manualCooldownHint">冷却：无</div>
+          </div>
+          <div class="manual-fields">
+            <div class="field">
+              <label for="manualOutcome">方向</label>
+              <select id="manualOutcome">
+                <option value="YES">YES · 买涨</option>
+                <option value="NO">NO · 买跌</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="manualPrice">限价（可选，Post-Only）</label>
+              <input type="number" id="manualPrice" step="0.01" min="0.01" max="0.99" placeholder="默认卖一 - tick" />
+            </div>
+            <div class="field">
+              <label for="manualQty">份数（可选）</label>
+              <input type="number" id="manualQty" step="0.01" min="0.01" placeholder="默认按预算计算" />
+            </div>
+            <div class="field">
+              <label for="manualAmount">金额 USDT（可选）</label>
+              <input type="number" id="manualAmount" step="0.5" min="0.5" placeholder="默认按资金管理" />
+            </div>
+          </div>
+          <div class="manual-actions">
+            <div class="manual-action-col">
+              <button type="button" class="btn success" id="manualBuyBtn">手工买入（Maker 限价）</button>
+              <div class="manual-error" id="manualBuyError" role="alert"></div>
+            </div>
+            <div class="manual-action-col">
+              <button type="button" class="btn danger" id="manualCloseBtn">手工平仓（全部剩余）</button>
+              <div class="manual-error" id="manualCloseError" role="alert"></div>
+            </div>
+          </div>
+          <div class="manual-tip">每次提交自动生成 <code>client_request_id</code>，800ms 防抖防误触；错误提示紧贴按钮下方。</div>
+        </div>
+      </section>
+
+      <!-- 策略规则与参数热更新：3 张独立卡片，独立保存/未保存标记 -->
+      <form id="configForm" autocomplete="off" class="rules-stack">
+        <section class="panel rule-panel" id="entryFilterCard" data-save-group="entry_filter">
+          <div class="panel-head">
+            <h2><span class="ico">⚙</span> 入场过滤 <span class="tag muted">K 线 / 形态 / 布林</span></h2>
+            <div class="card-save">
+              <span class="save-state" data-save-state="entry_filter">已同步</span>
+              <button type="button" class="btn small primary config-save-btn" data-save-group="entry_filter">保存本组</button>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div class="fields">
+              <div class="field full">
+                <label for="entry_signal_mode">入场信号模式 <span class="key">entry_signal_mode</span></label>
+                <select id="entry_signal_mode" data-key="entry_signal_mode" data-type="str">
+                  <option value="PRICE_ONLY">PRICE_ONLY · 纯价格/盘口</option>
+                  <option value="HYBRID_AND">HYBRID_AND · 价格与 K 线同时满足</option>
+                  <option value="PATTERN_ONLY">PATTERN_ONLY · 仅形态/布林（不设折价上限）</option>
+                </select>
+              </div>
+              <div class="field check secondary-param" data-secondary="true">
+                <label for="pattern_up_enabled">阳阳阴阳阴 · 买涨</label>
+                <input type="checkbox" id="pattern_up_enabled" data-key="pattern_up_enabled" data-type="bool" />
+              </div>
+              <div class="field check secondary-param" data-secondary="true">
+                <label for="pattern_down_enabled">阴阴阳阴阳 · 买跌</label>
+                <input type="checkbox" id="pattern_down_enabled" data-key="pattern_down_enabled" data-type="bool" />
+              </div>
+              <div class="field check secondary-param" data-secondary="true">
+                <label for="streak_enabled">启用连阳/连阴</label>
+                <input type="checkbox" id="streak_enabled" data-key="streak_enabled" data-type="bool" />
+              </div>
+              <div class="field secondary-param" data-secondary="true">
+                <label for="streak_len">连阳/连阴根数 <span class="key">streak_len</span></label>
+                <input type="number" id="streak_len" data-key="streak_len" data-type="int" step="1" min="2" max="50" />
+              </div>
+              <div class="field check">
+                <label for="boll_enabled">启用布林带</label>
+                <input type="checkbox" id="boll_enabled" data-key="boll_enabled" data-type="bool" />
+              </div>
+              <div class="field secondary-param" data-secondary="true">
+                <label for="boll_mode">布林模式 <span class="key">boll_mode</span></label>
+                <select id="boll_mode" data-key="boll_mode" data-type="str">
+                  <option value="OFF">OFF</option>
+                  <option value="MID_FILTER">MID_FILTER · 中轨方向过滤</option>
+                </select>
+              </div>
+              <div class="field secondary-param" data-secondary="true">
+                <label for="boll_period">布林周期 <span class="key">boll_period</span></label>
+                <input type="number" id="boll_period" data-key="boll_period" data-type="int" step="1" min="5" max="300" />
+              </div>
+              <div class="field secondary-param" data-secondary="true">
+                <label for="boll_std">布林标准差 <span class="key">boll_std</span></label>
+                <input type="number" id="boll_std" data-key="boll_std" data-type="float" step="0.1" min="0.5" max="5" />
+              </div>
+              <div class="field secondary-param" data-secondary="true">
+                <label for="doji_policy">十字星策略 <span class="key">doji_policy</span></label>
+                <select id="doji_policy" data-key="doji_policy" data-type="str">
+                  <option value="SKIP">SKIP · 跳过十字星</option>
+                  <option value="CARRY">CARRY · 沿用前一根方向</option>
+                </select>
+              </div>
+            </div>
+            <div class="hint-line hidden" id="secondaryHint">当前为 PRICE_ONLY 且布林 OFF：形态 / 连阳连阴 / 布林次级参数已弱化显示（保留可编辑）。</div>
+            <div class="save-feedback" data-save-feedback="entry_filter"></div>
+          </div>
+        </section>
+
+        <section class="panel rule-panel" id="entryRuleCard" data-save-group="entry_money">
+          <div class="panel-head">
+            <h2><span class="ico">◔</span> 入场条件与资金管理 <span class="tag muted">折价 / 楼梯缆</span></h2>
+            <div class="card-save">
+              <span class="save-state" data-save-state="entry_money">已同步</span>
+              <button type="button" class="btn small primary config-save-btn" data-save-group="entry_money">保存本组</button>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div class="fields">
+              <div class="field">
+                <label for="timeframe">周期 <span class="key">timeframe</span></label>
+                <select id="timeframe" data-key="timeframe" data-type="str">
+                  <option value="5m">5m</option>
+                  <option value="15m">15m</option>
+                  <option value="1h">1h</option>
+                  <option value="4h">4h</option>
+                  <option value="24h">24h</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="entry_window_ratio">入场窗口比例 <span class="key">entry_window_ratio</span></label>
+                <input type="number" id="entry_window_ratio" data-key="entry_window_ratio" data-type="float" step="0.01" min="0.10" max="0.50" />
+              </div>
+              <div class="field">
+                <label for="max_entry_price">折价上限 <span class="key">max_entry_price</span></label>
+                <input type="number" id="max_entry_price" data-key="max_entry_price" data-type="float" step="0.01" min="0.10" max="0.45" />
+              </div>
+              <div class="field">
+                <label for="min_depth_usdt">最小卖一深度 USDT <span class="key">min_depth_usdt</span></label>
+                <input type="number" id="min_depth_usdt" data-key="min_depth_usdt" data-type="float" step="0.5" min="0" />
+              </div>
+              <div class="field">
+                <label for="order_usdt">FLAT 固定预算 USDT <span class="key">order_usdt</span></label>
+                <input type="number" id="order_usdt" data-key="order_usdt" data-type="float" step="0.5" min="1" />
+              </div>
+              <div class="field">
+                <label for="max_daily_loss_usdt">日内最大亏损 USDT <span class="key">max_daily_loss_usdt</span></label>
+                <input type="number" id="max_daily_loss_usdt" data-key="max_daily_loss_usdt" data-type="float" step="0.5" min="0.1" />
+              </div>
+              <div class="field full">
+                <label for="money_management_mode">资金管理模式 <span class="key">money_management_mode</span></label>
+                <select id="money_management_mode" data-key="money_management_mode" data-type="str">
+                  <option value="FLAT">FLAT · 固定金额</option>
+                  <option value="STAIR">STAIR · 楼梯缆（亏损进档 / 盈利按策略）</option>
+                </select>
+              </div>
+            </div>
+            <div class="stair-details folded" id="stairDetails">
+              <div class="hint-line" id="stairHint">FLAT 模式下楼梯缆明细已折叠；切换 STAIR 后展开编辑。</div>
+              <div class="fields" style="margin-top:10px;">
+                <div class="field">
+                  <label for="base_order_usdt">楼梯基础金额 USDT <span class="key">base_order_usdt</span></label>
+                  <input type="number" id="base_order_usdt" data-key="base_order_usdt" data-type="float" step="0.5" min="1" />
+                </div>
+                <div class="field">
+                  <label for="max_order_usdt">单笔最大金额 USDT <span class="key">max_order_usdt</span></label>
+                  <input type="number" id="max_order_usdt" data-key="max_order_usdt" data-type="float" step="0.5" min="1" />
+                </div>
+                <div class="field full">
+                  <label for="stair_ladder">楼梯倍率（逗号分隔，严格递增） <span class="key">stair_ladder</span></label>
+                  <input type="text" id="stair_ladder" data-key="stair_ladder" data-type="ladder" placeholder="1,2,3,5" />
+                </div>
+                <div class="field full">
+                  <label for="stair_win_policy">楼梯盈利后策略 <span class="key">stair_win_policy</span></label>
+                  <select id="stair_win_policy" data-key="stair_win_policy" data-type="str">
+                    <option value="RESET_ON_WIN">RESET_ON_WIN · 盈利重置到第 1 档</option>
+                    <option value="STEP_DOWN_ON_WIN">STEP_DOWN_ON_WIN · 盈利降一档</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+            <div class="save-feedback" data-save-feedback="entry_money"></div>
+          </div>
+        </section>
+
+        <section class="panel rule-panel" id="exitRuleCard" data-save-group="exit">
+          <div class="panel-head">
+            <h2><span class="ico">⎋</span> 离场条件 <span class="tag muted">止盈止损 / 结算</span></h2>
+            <div class="card-save">
+              <span class="save-state" data-save-state="exit">已同步</span>
+              <button type="button" class="btn small primary config-save-btn" data-save-group="exit">保存本组</button>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div class="fields">
+              <div class="field full">
+                <label for="exit_policy">离场策略 <span class="key">exit_policy</span></label>
+                <select id="exit_policy" data-key="exit_policy" data-type="str">
+                  <option value="AUTO_TP_SL">AUTO_TP_SL · 自动止盈/止损</option>
+                  <option value="SETTLEMENT">SETTLEMENT · 到期结算（禁用/折叠 TP/SL）</option>
+                </select>
+              </div>
+              <div class="field check">
+                <label for="exit_on_boll_mid">反向穿布林中轨提前离场</label>
+                <input type="checkbox" id="exit_on_boll_mid" data-key="exit_on_boll_mid" data-type="bool" />
+              </div>
+              <div class="field">
+                <label for="settlement_grace_seconds">结算宽限秒数 <span class="key">settlement_grace_seconds</span></label>
+                <input type="number" id="settlement_grace_seconds" data-key="settlement_grace_seconds" data-type="float" step="1" min="0" max="3600" />
+              </div>
+            </div>
+            <div class="fold-note hidden" id="settlementFoldNote">SETTLEMENT 模式：TP/SL 已折叠禁用，到期后进入 PENDING_SETTLEMENT，按宽限轮询结算。</div>
+            <div class="tp-sl-fields" id="tpSlFields">
+              <div class="field full">
+                <label>分批/全平模式 <span class="key">exit_mode</span></label>
+                <input type="hidden" id="exit_mode" data-key="exit_mode" data-type="str" value="SPLIT" />
+                <div class="seg" id="exitModeSeg">
+                  <button type="button" data-seg="exit_mode" data-value="SPLIT">SPLIT · 分批止盈</button>
+                  <button type="button" data-seg="exit_mode" data-value="FULL">FULL · 全平止盈</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="tp1_price">TP1 触发价 <span class="key">tp1_price</span></label>
+                <input type="number" id="tp1_price" data-key="tp1_price" data-type="float" step="0.01" min="0.01" max="0.99" />
+              </div>
+              <div class="field">
+                <label for="tp1_ratio">TP1 平仓比例 <span class="key">tp1_ratio</span></label>
+                <input type="number" id="tp1_ratio" data-key="tp1_ratio" data-type="float" step="0.05" min="0.10" max="0.90" />
+              </div>
+              <div class="field">
+                <label for="tp2_price">TP2 触发价 <span class="key">tp2_price</span></label>
+                <input type="number" id="tp2_price" data-key="tp2_price" data-type="float" step="0.01" min="0.01" max="0.99" />
+              </div>
+              <div class="field">
+                <label for="stop_price">尾盘止损价 <span class="key">stop_price</span></label>
+                <input type="number" id="stop_price" data-key="stop_price" data-type="float" step="0.01" min="0.01" max="0.99" />
+              </div>
+              <div class="field full">
+                <label for="stop_minutes_left">止损窗口分钟 <span class="key">stop_minutes_left</span></label>
+                <input type="number" id="stop_minutes_left" data-key="stop_minutes_left" data-type="float" step="0.5" min="0.5" max="1440" />
+              </div>
+            </div>
+            <div class="save-feedback" data-save-feedback="exit"></div>
+          </div>
+        </section>
+      </form>
+    </div>
+
+    <div class="col col-side">
+      <!-- 持仓 / 结算 -->
+      <section class="panel" id="positionPanel">
+        <div class="panel-head">
+          <h2><span class="ico">◆</span> 持仓与结算生命周期</h2>
+          <span class="muted" id="settlementSummary">—</span>
+        </div>
+        <div class="panel-body">
+          <div class="status-list" id="positionSummary"><div class="empty">当前无持仓</div></div>
+          <div style="height:8px"></div>
+          <div class="table-wrap" id="settlementTableWrap"><div class="empty">暂无结算记录</div></div>
+        </div>
+      </section>
+
+      <!-- K 线信号 / 布林 -->
+      <section class="panel" id="klinePanel">
+        <div class="panel-head">
+          <h2><span class="ico">⌁</span> K 线信号与布林中轨</h2>
+          <span class="muted mono" id="klineSource">—</span>
+        </div>
+        <div class="panel-body">
+          <div class="status-list" id="klineSummary"><div class="empty">纯价格模式或尚未请求 K 线</div></div>
+        </div>
+      </section>
+
+      <!-- 盈亏统计 -->
+      <section class="panel" id="dailyPanel">
+        <div class="panel-head">
+          <h2><span class="ico">Σ</span> 当日盈亏与风险</h2>
+          <span class="muted" id="dailyDate">—</span>
+        </div>
+        <div class="panel-body">
+          <div class="kv-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));">
+            <div class="kv"><div class="k">当日已实现 PnL (USDT)</div><div class="v" id="dailyPnl">0.0000</div></div>
+            <div class="kv"><div class="k">成交笔数 / 未成交挂单</div><div class="v" id="dailyTrades">0 / 0</div></div>
+            <div class="kv"><div class="k">已用亏损额度</div><div class="v" id="dailyLossUsed">0.0000</div></div>
+            <div class="kv"><div class="k">剩余风险缓冲</div><div class="v" id="dailyBuffer">20.0000</div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 订单 / 成交 -->
+      <section class="panel" id="ordersPanel">
+        <div class="panel-head">
+          <h2><span class="ico">▤</span> 订单与成交</h2>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+            <span class="muted" id="orderSummary">0 笔</span>
+            <button type="button" class="btn small danger" id="cancelAllBtn">全部撤单</button>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div class="save-feedback" id="cancelAllFeedback" style="margin-top:0;margin-bottom:8px;"></div>
+          <div class="table-wrap" id="ordersTableWrap"><div class="empty">暂无订单</div></div>
+        </div>
+      </section>
+
+      <!-- 熔断 / 楼梯缆 / 账户 -->
+      <section class="panel" id="stairPanel">
+        <div class="panel-head">
+          <h2><span class="ico">▲</span> 楼梯缆与账户状态</h2>
+        </div>
+        <div class="panel-body">
+          <div class="status-list" id="stairSummary"></div>
+        </div>
+      </section>
+
+      <!-- 日志 -->
+      <section class="panel" id="logsPanel">
+        <div class="panel-head">
+          <h2><span class="ico">≡</span> 运行日志</h2>
+          <span class="muted" id="logCount">0 条</span>
+        </div>
+        <div class="panel-body">
+          <div class="logs" id="logList"><div class="empty">暂无日志</div></div>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+  const fmt = (v, digits) => (v === null || v === undefined || Number.isNaN(Number(v))) ? "—" : Number(v).toFixed(digits === undefined ? 4 : digits);
+  const fmtPx = (v) => (v === null || v === undefined || Number.isNaN(Number(v))) ? "—" : Number(v).toFixed(3);
+  const esc = (s) => String(s === null || s === undefined ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const boolOf = (v) => (typeof v === "string" ? ["1", "true", "yes", "on"].includes(v.trim().toLowerCase()) : Boolean(v));
+  // ================================================================ 统一北京时间（Asia/Shanghai, UTC+8）
+  const BJT_FORMATTER = (() => {
+    try {
+      return new Intl.DateTimeFormat("en-US", {
+        timeZone: "Asia/Shanghai",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hourCycle: "h23",
+      });
+    } catch (_) {
+      return null;
+    }
+  })();
+  const ET_FORMATTER = (() => {
+    try {
+      return new Intl.DateTimeFormat("en-US", {
+        timeZone: "America/New_York",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hourCycle: "h23",
+      });
+    } catch (_) {
+      return null;
+    }
+  })();
+
+  function pad2(value) {
+    return String(Math.trunc(Number(value) || 0)).padStart(2, "0");
+  }
+
+  function parseBackendTime(value) {
+    try {
+      if (value === null || value === undefined) return null;
+      if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+      if (typeof value === "number") {
+        if (!Number.isFinite(value)) return null;
+        const ms = Math.abs(value) >= 1e12 ? value : value * 1000;
+        const d = new Date(ms);
+        return Number.isNaN(d.getTime()) ? null : d;
+      }
+      let raw = String(value).trim();
+      if (!raw) return null;
+      if (/^-?\d+(?:\.\d+)?$/.test(raw)) {
+        const num = Number(raw);
+        if (!Number.isFinite(num)) return null;
+        const ms = Math.abs(num) >= 1e12 ? num : num * 1000;
+        const d = new Date(ms);
+        return Number.isNaN(d.getTime()) ? null : d;
+      }
+      raw = raw.replace(/\s+/g, " ");
+      raw = raw.replace(/\s+(UTC|GMT)$/i, "Z");
+      if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(raw)) raw = raw.replace(" ", "T");
+      raw = raw.replace(/(\.\d{3})\d+/, "$1");
+      if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?$/.test(raw)) raw += "Z";
+      const ms = Date.parse(raw);
+      if (!Number.isFinite(ms)) return null;
+      const d = new Date(ms);
+      return Number.isNaN(d.getTime()) ? null : d;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function zoneParts(formatter, date) {
+    if (!formatter || !(date instanceof Date) || Number.isNaN(date.getTime())) return null;
+    try {
+      const map = {};
+      formatter.formatToParts(date).forEach((part) => {
+        if (part && part.type) map[part.type] = part.value;
+      });
+      const year = Number(map.year), month = Number(map.month), day = Number(map.day);
+      const hourRaw = Number(map.hour), minute = Number(map.minute), second = Number(map.second);
+      const hour = hourRaw === 24 ? 0 : hourRaw;
+      if (![year, month, day, hour, minute, second].every(Number.isFinite)) return null;
+      return { year, month, day, hour, minute, second };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function bjtParts(value) { return zoneParts(BJT_FORMATTER, parseBackendTime(value)); }
+  function etParts(value) { return zoneParts(ET_FORMATTER, parseBackendTime(value)); }
+
+  function fallbackWithBjt(value, fallback) {
+    if (value === null || value === undefined) return fallback || "—";
+    const raw = String(value).trim();
+    if (!raw) return fallback || "—";
+    return raw + " (BJT)";
+  }
+
+  function formatBjtDateOnly(value) {
+    const p = bjtParts(value);
+    if (!p) return null;
+    return p.year + "-" + pad2(p.month) + "-" + pad2(p.day);
+  }
+
+  function formatBjtDate(value, fallback) {
+    return formatBjtDateOnly(value) || fallbackWithBjt(value, fallback || "—");
+  }
+
+  function formatBjtTimeOnly(value) {
+    const p = bjtParts(value);
+    if (!p) return null;
+    return pad2(p.hour) + ":" + pad2(p.minute) + ":" + pad2(p.second);
+  }
+
+  function formatBjtTime(value, fallback) {
+    return formatBjtTimeOnly(value) || fallbackWithBjt(value, fallback || "--:--:--");
+  }
+
+  function formatBjtDateTimeOnly(value) {
+    const p = bjtParts(value);
+    if (!p) return null;
+    return p.year + "-" + pad2(p.month) + "-" + pad2(p.day) + " " + pad2(p.hour) + ":" + pad2(p.minute) + ":" + pad2(p.second) + " BJT";
+  }
+
+  function formatBjtDateTime(value, fallback) {
+    return formatBjtDateTimeOnly(value) || fallbackWithBjt(value, fallback || "—");
+  }
+
+  function zoneRange(startValue, endValue, formatter, zoneLabel) {
+    const sp = zoneParts(formatter, parseBackendTime(startValue));
+    const ep = zoneParts(formatter, parseBackendTime(endValue));
+    if (!sp || !ep) return null;
+    const clock = (p) => pad2(p.hour) + ":" + pad2(p.minute) + (p.second ? ":" + pad2(p.second) : "");
+    const sameDay = sp.year === ep.year && sp.month === ep.month && sp.day === ep.day;
+    if (sameDay) return clock(sp) + "-" + clock(ep) + " " + zoneLabel;
+    const day = (p) => pad2(p.month) + "-" + pad2(p.day);
+    return day(sp) + " " + clock(sp) + "-" + day(ep) + " " + clock(ep) + " " + zoneLabel;
+  }
+
+  function formatBjtRange(startValue, endValue) {
+    return zoneRange(startValue, endValue, BJT_FORMATTER, "BJT");
+  }
+
+  function zoneOffsetMs(date, formatter) {
+    const p = zoneParts(formatter, date);
+    if (!p) return null;
+    const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+    return asUtc - Math.floor(date.getTime() / 1000) * 1000;
+  }
+
+  function wallTimeToUtcMs(year, month, day, hour, minute, second, formatter) {
+    const guess = Date.UTC(year, month - 1, day, hour, minute, second || 0);
+    const off1 = zoneOffsetMs(new Date(guess), formatter);
+    if (off1 === null) return null;
+    let ms = guess - off1;
+    const off2 = zoneOffsetMs(new Date(ms), formatter);
+    if (off2 !== null && off2 !== off1) ms = guess - off2;
+    return ms;
+  }
+
+  function parseClockParts(hourStr, minuteStr, secondStr, ampm) {
+    let h = Number(hourStr), m = Number(minuteStr || 0), s = Number(secondStr || 0);
+    if (![h, m, s].every(Number.isFinite) || m < 0 || m > 59 || s < 0 || s > 59) return null;
+    if (ampm) {
+      const ap = String(ampm).toUpperCase();
+      if (h < 1 || h > 12) return null;
+      if (ap === "AM") h = h === 12 ? 0 : h;
+      else h = h === 12 ? 12 : h + 12;
+    }
+    if (h < 0 || h > 23) return null;
+    return { hour: h, minute: m, second: s };
+  }
+
+  function titleHasTimeZoneInfo(text) {
+    return /(?:\b(?:ET|EST|EDT|UTC|GMT)\b|America\/New_York|[+-]\d{2}:?\d{2}(?!\d))/i.test(String(text || ""));
+  }
+
+  function parseTitleZoneTimes(title, referenceValue) {
+    try {
+      const text = String(title || "");
+      if (!titleHasTimeZoneInfo(text)) return null;
+
+      // 1) 标题内的 ISO 时间戳（Z 或 ±HH:MM）
+      const isoMatches = text.match(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})/g);
+      if (isoMatches && isoMatches.length) {
+        const first = parseBackendTime(isoMatches[0]);
+        const last = parseBackendTime(isoMatches[isoMatches.length - 1]);
+        const r = zoneRange(first, last || first, BJT_FORMATTER, "BJT");
+        if (r) return r;
+      }
+
+      // 2) 标题内的 ET / UTC 钟点区间（例如 3:00PM-3:05PM ET）
+      const tzSrc = "(?:ET|EST|EDT|UTC|GMT|America\\/New_York)";
+      const rangeRe = new RegExp("(?:^|[^\\d])(\\d{1,2})(?::(\\d{2}))?(?::(\\d{2}))?\\s*(AM|PM)?\\s*(?:" + tzSrc + ")?\\s*(?:-|–|—|~|至|to)\\s*(\\d{1,2})(?::(\\d{2}))?(?::(\\d{2}))?\\s*(AM|PM)?\\s*(" + tzSrc + ")", "i");
+      const m = text.match(rangeRe);
+      if (m) {
+        const startAp = m[4] || m[8] || "";
+        const endAp = m[8] || m[4] || "";
+        const startClock = parseClockParts(m[1], m[2], m[3], startAp);
+        const endClock = parseClockParts(m[5], m[6], m[7], endAp);
+        if (startClock && endClock) {
+          const refDate = parseBackendTime(referenceValue) || new Date();
+          const refParts = zoneParts(ET_FORMATTER, refDate);
+          const tzToken = String(m[9] || "").toUpperCase();
+          const formatter = (tzToken === "UTC" || tzToken === "GMT") ? null : ET_FORMATTER;
+          let year, month, day;
+          if (refParts) {
+            year = refParts.year; month = refParts.month; day = refParts.day;
+          } else {
+            const now = new Date();
+            year = now.getUTCFullYear(); month = now.getUTCMonth() + 1; day = now.getUTCDate();
+          }
+          let sMs, eMs;
+          if (formatter) {
+            sMs = wallTimeToUtcMs(year, month, day, startClock.hour, startClock.minute, startClock.second, formatter);
+            eMs = wallTimeToUtcMs(year, month, day, endClock.hour, endClock.minute, endClock.second, formatter);
+            if (sMs !== null && eMs !== null && eMs <= sMs) {
+              const next = new Date(Date.UTC(year, month - 1, day + 1));
+              eMs = wallTimeToUtcMs(next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate(), endClock.hour, endClock.minute, endClock.second, formatter);
+            }
+          } else {
+            sMs = Date.UTC(year, month - 1, day, startClock.hour, startClock.minute, startClock.second);
+            eMs = Date.UTC(year, month - 1, day, endClock.hour, endClock.minute, endClock.second);
+            if (eMs <= sMs) eMs += 24 * 60 * 60 * 1000;
+          }
+          if (sMs !== null && eMs !== null) {
+            const r = formatBjtRange(sMs, eMs);
+            if (r) return r;
+          }
+        }
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function safeMarketTitle(title, referenceValue) {
+    const raw = String(title === null || title === undefined ? "" : title).trim();
+    if (!raw) return "等待市场数据…";
+    if (!titleHasTimeZoneInfo(raw)) return raw;
+    try {
+      const converted = parseTitleZoneTimes(raw, referenceValue);
+      if (converted) return raw + " · BJT " + converted;
+      return raw + " (BJT)";
+    } catch (_) {
+      return raw + " (BJT)";
+    }
+  }
+
+  const msToTime = (ts) => formatBjtTime(ts, "--:--:--");
+
+  function setTextWithTitle(elOrId, text) {
+    const el = typeof elOrId === "string" ? $(elOrId) : elOrId;
+    if (!el) return;
+    const value = text === null || text === undefined ? "" : String(text);
+    el.textContent = value;
+    el.title = value;
+  }
+
+  function updateKpiCardTitles() {
+    [
+      ["#statusTimeframeCard", "#statusTimeframe", "#statusTimeframeSub"],
+      ["#statusBollCard", "#statusBoll", "#statusBollSub"],
+      ["#statusMoneyCard", "#statusMoney", "#statusMoneySub"],
+      ["#statusCooldownCard", "#statusCooldown", "#statusCooldownSub"],
+      ["#statusBreakerCard", "#statusBreaker", "#statusBreakerSub"],
+    ].forEach((ids) => {
+      const card = $(ids[0]), valueEl = $(ids[1]), subEl = $(ids[2]);
+      if (!card) return;
+      const parts = [];
+      if (valueEl && valueEl.textContent) parts.push(valueEl.textContent);
+      if (subEl && subEl.textContent) parts.push(subEl.textContent);
+      card.title = parts.join(" · ");
+    });
+  }
+
+  let status = null;
+  let configDirty = false;
+  let configLoadedOnce = false;
+  let configLoadErrorShown = false;
+  let toastTimer = null;
+  let toggleNoticeTimer = null;
+  let togglePending = false;
+  const MANUAL_DEBOUNCE_MS = 800; // debounce 防抖间隔，避免双击重复提交；配合 client_request_id 幂等
+  const manualState = { buyBusy: false, closeBusy: false, buyLast: 0, closeLast: 0 };
+  const cancelState = { allBusy: false, allLast: 0, rowBusy: {} };
+  const THEME_KEY = "predict_console_theme";
+  const SAVE_GROUPS = ["entry_filter", "entry_money", "exit"];
+
+  function applyTheme(theme, persist) {
+    const t = theme === "dark" ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", t);
+    const btn = $("#themeToggleBtn");
+    if (btn) {
+      btn.textContent = t === "dark" ? "浅色" : "深空灰";
+      btn.setAttribute("aria-pressed", t === "dark" ? "true" : "false");
+      btn.title = t === "dark" ? "切换到浅色主题" : "切换到深空灰主题";
+    }
+    if (persist) {
+      try { localStorage.setItem(THEME_KEY, t); } catch (_) { /* ignore */ }
+    }
+  }
+
+  function initTheme() {
+    let t = "light";
+    try {
+      const saved = localStorage.getItem(THEME_KEY);
+      if (saved === "dark" || saved === "light") t = saved;
+    } catch (_) { /* ignore */ }
+    applyTheme(t, false);
+  }
+
+  function toast(msg, isError) {
+    const el = $("#toast");
+    if (!el) return;
+    el.textContent = msg;
+    el.style.borderColor = isError ? "rgba(232,106,106,.45)" : "rgba(91,147,214,.45)";
+    el.classList.add("show");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+  }
+
+  function setToggleNotice(msg, isError) {
+    const el = $("#toggleNotice");
+    if (!el) return;
+    el.textContent = msg || "";
+    el.classList.toggle("error", Boolean(isError));
+    el.classList.toggle("show", Boolean(msg));
+    if (toggleNoticeTimer) clearTimeout(toggleNoticeTimer);
+    if (msg) {
+      toggleNoticeTimer = setTimeout(() => {
+        el.classList.remove("show");
+        el.classList.remove("error");
+      }, 2500);
+    }
+  }
+
+  function setToggleError(msg) {
+    const el = $("#toggleError");
+    if (!el) return;
+    el.textContent = msg || "";
+  }
+
+  function renderToggleButton(running) {
+    const btn = $("#toggleBtn");
+    const label = $("#toggleBtnLabel");
+    if (!btn || !label) return;
+    const isRunning = Boolean(running);
+    btn.classList.toggle("start", !isRunning);
+    btn.classList.toggle("stop", isRunning);
+    btn.classList.toggle("primary", !isRunning);
+    btn.setAttribute("aria-pressed", isRunning ? "true" : "false");
+    if (togglePending) {
+      btn.disabled = true;
+      label.innerHTML = "提交中...";
+      return;
+    }
+    btn.disabled = false;
+    if (isRunning) {
+      label.innerHTML = '<span class="breath-dot dot" aria-hidden="true"></span><span>停止自动交易</span>';
+    } else {
+      label.textContent = "启动自动交易";
+    }
+  }
+
+  // ================================================================ 规则表单 readForm / fillForm
+  function syncSeg(segName) {
+    const hidden = $$("[data-key]").find((el) => el.dataset.key === segName);
+    if (!hidden) return;
+    const current = String(hidden.value || "").toUpperCase();
+    $$('[data-seg="' + segName + '"]').forEach((btn) => {
+      const active = String(btn.dataset.value || "").toUpperCase() === current;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+  }
+
+  function applyExitPolicyUI() {
+    const policyEl = $("#exit_policy");
+    const policy = policyEl ? String(policyEl.value || "").toUpperCase() : "AUTO_TP_SL";
+    const settlement = policy === "SETTLEMENT";
+    const fold = $("#tpSlFields");
+    const note = $("#settlementFoldNote");
+    if (fold) {
+      fold.classList.toggle("folded", settlement);
+      fold.setAttribute("aria-hidden", settlement ? "true" : "false");
+      $$("[data-key]", fold).forEach((el) => {
+        el.disabled = settlement;
+      });
+      $$("button", fold).forEach((btn) => { btn.disabled = settlement; });
+    }
+    if (note) note.classList.toggle("hidden", !settlement);
+  }
+
+  function applySignalModeUI() {
+    const modeEl = $("#entry_signal_mode");
+    const bollEl = $("#boll_enabled");
+    const mode = modeEl ? String(modeEl.value || "").toUpperCase() : "PRICE_ONLY";
+    const bollEnabled = bollEl ? Boolean(bollEl.checked) : false;
+    const weaken = mode === "PRICE_ONLY" && !bollEnabled;
+    $$('[data-secondary="true"]').forEach((field) => {
+      field.classList.toggle("weakened", weaken);
+      field.dataset.weakened = weaken ? "true" : "false";
+    });
+    const hint = $("#secondaryHint");
+    if (hint) hint.classList.toggle("hidden", !weaken);
+    const card = $("#entryFilterCard");
+    if (card) card.classList.toggle("secondary-weakened", weaken);
+  }
+
+  function applyMoneyModeUI() {
+    const modeEl = $("#money_management_mode");
+    const mode = modeEl ? String(modeEl.value || "").toUpperCase() : "FLAT";
+    const stair = mode === "STAIR";
+    const details = $("#stairDetails");
+    if (details) details.classList.toggle("folded", !stair);
+    const hint = $("#stairHint");
+    if (hint) hint.textContent = stair ? "STAIR 模式：可编辑楼梯缆明细参数。" : "FLAT 模式下楼梯缆明细已折叠；切换 STAIR 后展开编辑。";
+  }
+
+  function groupFromTarget(target) {
+    if (!target) return null;
+    const panel = target.closest ? target.closest("[data-save-group]") : null;
+    if (panel && panel.dataset && panel.dataset.saveGroup) return panel.dataset.saveGroup;
+    const byState = target.closest ? target.closest("[data-save-state]") : null;
+    return byState && byState.dataset ? byState.dataset.saveState : null;
+  }
+
+  function setGroupState(group, state, message) {
+    const st = $(`[data-save-state="${group}"]`);
+    if (st) {
+      st.classList.toggle("dirty", state === "dirty" || state === "error");
+      st.classList.toggle("saved", state === "saved");
+      st.textContent = state === "dirty" ? "未保存"
+        : (state === "saving" ? "保存中…"
+        : (state === "error" ? "未保存" : "已同步"));
+    }
+    if (message !== undefined) {
+      const fb = $(`[data-save-feedback="${group}"]`);
+      if (fb) {
+        fb.textContent = message;
+        fb.classList.toggle("error", state === "error");
+        fb.classList.toggle("ok", state === "saved");
+      }
+    }
+  }
+
+  function markGroupDirty(group) {
+    if (!group) return;
+    configDirty = true;
+    setGroupState(group, "dirty", "");
+  }
+
+  function clearAllGroupDirty(message) {
+    SAVE_GROUPS.forEach((g) => setGroupState(g, "saved", message || ""));
+    configDirty = false;
+  }
+
+  function readForm() {
+    const form = $("#configForm");
+    const data = {};
+    $$("[data-key]", form).forEach((el) => {
+      const key = el.dataset.key;
+      const type = el.dataset.type || "str";
+      if (type === "bool" || el.type === "checkbox") {
+        data[key] = Boolean(el.checked);
+      } else if (type === "int" || type === "float") {
+        const raw = String(el.value || "").trim();
+        if (raw === "") throw new Error(key + " 不能为空");
+        const num = Number(raw);
+        if (!Number.isFinite(num)) throw new Error(key + " 必须是数字");
+        data[key] = type === "int" ? Math.trunc(num) : num;
+      } else if (type === "ladder") {
+        const arr = String(el.value || "").split(/[，,\s]+/).map((x) => x.trim()).filter(Boolean).map(Number);
+        if (!arr.length) throw new Error("stair_ladder 不能为空");
+        if (arr.some((x) => !Number.isFinite(x))) throw new Error("stair_ladder 每档必须是数字");
+        data[key] = arr;
+      } else {
+        data[key] = String(el.value === null || el.value === undefined ? "" : el.value);
+      }
+    });
+    return data;
+  }
+
+  function fillForm(cfg) {
+    if (!cfg) return;
+    $$("#configForm [data-key]").forEach((el) => {
+      const key = el.dataset.key;
+      if (!(key in cfg)) return;
+      const value = cfg[key];
+      const type = el.dataset.type || "str";
+      if (type === "bool" || el.type === "checkbox") {
+        el.checked = boolOf(value);
+      } else if (type === "ladder") {
+        el.value = Array.isArray(value) ? value.join(",") : String(value === null || value === undefined ? "" : value);
+      } else {
+        el.value = value === null || value === undefined ? "" : String(value);
+      }
+    });
+    syncSeg("exit_mode");
+    applyExitPolicyUI();
+    applySignalModeUI();
+    applyMoneyModeUI();
+  }
+
+  function saveConfig(group) {
+    const targetGroup = group || "entry_filter";
+    const btn = $(`.config-save-btn[data-save-group="${targetGroup}"]`);
+    const allBtns = $$(".config-save-btn");
+    let payload;
+    try {
+      payload = readForm();
+    } catch (err) {
+      setGroupState(targetGroup, "error", "参数格式错误：" + err.message);
+      return Promise.resolve();
+    }
+    allBtns.forEach((b) => { b.disabled = true; });
+    setGroupState(targetGroup, "saving", "正在校验并保存全量配置…");
+    return fetch("/api/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then(async (res) => {
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const detail = typeof body.detail === "string" ? body.detail : (Array.isArray(body.detail) ? body.detail.map((d) => (d.loc ? d.loc.join(".") + ": " : "") + d.msg).join("；") : "HTTP " + res.status);
+        throw new Error(detail || "配置更新失败");
+      }
+      fillForm(body.config || payload);
+      clearAllGroupDirty("");
+      const msg = "已保存并热更新" + (body.changed && body.changed.length ? "：" + body.changed.join(", ") : "（值未变化）");
+      setGroupState(targetGroup, "saved", msg);
+      toast("配置已保存并热更新", false);
+      refreshStatus();
+    }).catch((err) => {
+      setGroupState(targetGroup, "error", "保存失败：" + err.message);
+      configDirty = true;
+    }).finally(() => {
+      allBtns.forEach((b) => { b.disabled = false; });
+    });
+  }
+
+  // ================================================================ 渲染：顶部状态条
+  function renderTopStatus(s) {
+    const cfg = s.config || {};
+    $("#statusMode").textContent = s.mode_label || s.mode || "—";
+    $("#statusSource").textContent = s.data_source_label || s.data_source || "—";
+    const runningEl = $("#statusRunning");
+    runningEl.innerHTML = (s.running ? '<span class="dot breath"></span> 自动交易运行中' : '<span class="dot"></span> 自动交易已停止');
+    runningEl.className = "pill " + (s.running ? "ok" : "warn");
+    renderToggleButton(Boolean(s.running));
+    const t = s.timeline || {};
+    const phaseEl = $("#statusPhase");
+    phaseEl.textContent = t.phase_label || t.phase || "等待市场";
+    phaseEl.className = "pill " + (t.phase === "entry" ? "ok" : (t.phase === "stop" || t.phase === "expired" ? "warn" : ""));
+    const clockEl = $("#serverClock");
+    const clockRaw = s.server_time_iso || s.server_time;
+    const clockTime = formatBjtTimeOnly(clockRaw);
+    if (clockTime) {
+      clockEl.textContent = clockTime + " BJT";
+      clockEl.title = formatBjtDateTimeOnly(clockRaw) || clockEl.textContent;
+    } else {
+      const clockFallback = fallbackWithBjt(clockRaw, "--:--:--");
+      clockEl.textContent = clockFallback;
+      clockEl.title = clockFallback;
+    }
+
+    // 周期
+    const tf = cfg.timeframe || "—";
+    const tfSub = (cfg.exit_policy === "SETTLEMENT" ? "SETTLEMENT 到期结算" : ("有效止损窗 " + fmt(cfg.effective_stop_minutes, 1) + " 分钟" + (cfg.stop_is_scaled_for_5m ? "（5m 固定 1m）" : ""))) + " · 入场窗口 " + fmt((Number(cfg.entry_window_ratio) || 0) * 100, 0) + "%";
+    setTextWithTitle("#statusTimeframe", tf);
+    setTextWithTitle("#statusTimeframeSub", tfSub);
+
+    // 布林中轨相对位置：严格按配置/后端状态联动，关闭时中性灰态，不误报警
+    const k = s.kline || {};
+    const bollMode = String(cfg.boll_mode || "OFF").toUpperCase();
+    const bollEnabled = Boolean(cfg.boll_enabled) && bollMode !== "OFF";
+    const bollCard = $("#statusBollCard");
+    const bollValue = $("#statusBoll"), bollSub = $("#statusBollSub");
+    bollCard.classList.remove("risk-active", "risk-breaker");
+    if (!bollEnabled) {
+      bollCard.classList.add("neutral");
+      setTextWithTitle(bollValue, "布林过滤：已关闭");
+      setTextWithTitle(bollSub, "未启用布林过滤；如需方向过滤请开启布林带");
+    } else if (k.boll_mid === null || k.boll_mid === undefined) {
+      bollCard.classList.remove("neutral");
+      setTextWithTitle(bollValue, "布林中轨：等待数据");
+      setTextWithTitle(bollSub, "布林过滤已启用，等待闭合 K 线数据");
+    } else {
+      bollCard.classList.remove("neutral");
+      const posMap = { ABOVE: "中轨上方（只允许买涨）", BELOW: "中轨下方（只允许买跌）", AT: "位于中轨（跳过）", UNKNOWN: "位置未知" };
+      const pos = posMap[k.boll_position] || k.boll_position || "位置未知";
+      const dist = k.boll_distance_pct;
+      setTextWithTitle(bollValue, "布林中轨：" + pos);
+      setTextWithTitle(bollSub, "close " + fmt(k.close, 4) + " / MB " + fmt(k.boll_mid, 4) + " · 相对位置 " + (dist === null || dist === undefined ? "—" : (Number(dist) >= 0 ? "+" : "") + fmt(dist, 3) + "%") + (k.source ? " · " + k.source : ""));
+    }
+
+    // 资金管理 / 档位 / 下单金额
+    const mm = s.money_management || {};
+    const mode = cfg.money_management_mode || mm.mode || "FLAT";
+    const stair = s.stair || {};
+    const level = mm.level || stair.level || ((Number(stair.index) || 0) + 1);
+    const ladder = Array.isArray(cfg.stair_ladder) ? cfg.stair_ladder : [];
+    const amount = (mm.final_budget_usdt && Number(mm.final_budget_usdt) > 0) ? mm.final_budget_usdt : (mm.display_order_usdt || mm.after_max_order_usdt || 0);
+    setTextWithTitle("#statusMoney", (mode === "STAIR" ? "STAIR 楼梯缆" : "FLAT 固定") + " · 档位 " + level + "/" + Math.max(1, ladder.length) + " · 下单 " + fmt(amount, 2) + " USDT");
+    setTextWithTitle("#statusMoneySub", "倍率 " + fmt(mm.multiplier === undefined ? stair.multiplier : mm.multiplier, 2) + " · 基础 " + fmt(mode === "STAIR" ? cfg.base_order_usdt : cfg.order_usdt, 2) + " → 单笔上限 " + fmt(cfg.max_order_usdt, 2) + " → 日剩余额度 " + fmt(mm.remaining_daily_quota_usdt, 2) + " → 深度 " + fmt(mm.depth_usdt, 2) + " USDT");
+
+    // 冷却（仅触发时轻量强调）
+    const cd = s.cooldowns || {};
+    const cdParts = [];
+    if (Number(cd.insufficient_shares) > 0) cdParts.push("份额不足冷却 " + fmt(cd.insufficient_shares, 1) + "s（120s）");
+    if (Number(cd.exchange_not_approved) > 0) cdParts.push("交易所拒单冷却 " + fmt(cd.exchange_not_approved, 0) + "s");
+    const cdActive = cdParts.length > 0;
+    const cdEl = $("#statusCooldown");
+    setTextWithTitle(cdEl, cdActive ? "冷却中：" + cdParts.join(" / ") : "冷却：无");
+    cdEl.className = "value " + (cdActive ? "amber" : "");
+    $("#statusCooldownCard").classList.toggle("risk-active", cdActive);
+    setTextWithTitle("#statusCooldownSub", cdActive ? "冷却期间拒绝相关开仓/重试，不推进楼梯档位" : "当前无冷却");
+
+    // 熔断（仅触发时轻量强调）
+    const br = s.breaker || {};
+    const daily = s.daily || {};
+    const maxLoss = Number(br.max_daily_loss_usdt || cfg.max_daily_loss_usdt || 20);
+    const brEl = $("#statusBreaker");
+    const breakerRisk = Boolean(br.active || br.latched);
+    brEl.className = "value " + (breakerRisk ? "red" : "");
+    setTextWithTitle(brEl, breakerRisk ? (br.latched ? "熔断：已锁存（禁止开仓）" : "熔断：已触发（禁止开仓）") : "熔断：正常");
+    setTextWithTitle("#statusBreakerSub", "当日盈亏 " + fmt(daily.realized_pnl, 4) + " / 上限 -" + fmt(maxLoss, 2) + " USDT · 缓冲 " + fmt(daily.buffer_usdt, 2) + " USDT");
+    $("#statusBreakerCard").classList.toggle("risk-breaker", breakerRisk);
+    $("#statusBreakerCard").classList.toggle("risk-active", false);
+    updateKpiCardTitles();
+  }
+
+  // ================================================================ 渲染：市场 / 时间轴 / 盘口
+  function renderMarket(s) {
+    const m = s.market || {};
+    const t = s.timeline || {};
+    const marketId = m.market_id || "—";
+    const idEl = $("#marketIdLabel");
+    idEl.textContent = marketId;
+    idEl.title = "原市场编号：" + marketId;
+
+    const rawTitle = m.title || "等待市场数据…";
+    const refTime = s.server_time_iso || s.server_time || t.start_ts || m.start_ts;
+    const titleText = safeMarketTitle(rawTitle, refTime) + (m.timeframe ? " · " + m.timeframe : "") + (m.is_synthetic ? " · 模拟行情" : "");
+    setTextWithTitle("#marketTitle", titleText);
+
+    // 市场时间轴区间：ET / UTC 后端时间统一转换并标注为北京时间（Asia/Shanghai, UTC+8）
+    const startTs = (t.start_ts !== null && t.start_ts !== undefined) ? t.start_ts : m.start_ts;
+    const endTs = (t.end_ts !== null && t.end_ts !== undefined) ? t.end_ts : m.end_ts;
+    const rangeEl = $("#marketBjtRange");
+    const bjtRange = formatBjtRange(startTs, endTs);
+    const etRange = zoneRange(startTs, endTs, ET_FORMATTER, "ET");
+    if (bjtRange) {
+      setTextWithTitle(rangeEl, bjtRange);
+      rangeEl.title = "北京时间（Asia/Shanghai, UTC+8）市场起止区间" + (etRange ? " · 原 ET 区间 " + etRange : "") + " · 原市场编号 " + marketId;
+    } else {
+      const titleRange = parseTitleZoneTimes(rawTitle, refTime);
+      if (titleRange) {
+        setTextWithTitle(rangeEl, titleRange);
+        rangeEl.title = "由市场标题时区区间转换 · 北京时间（Asia/Shanghai, UTC+8） · 原值：" + rawTitle + " · 原市场编号 " + marketId;
+      } else if (titleHasTimeZoneInfo(rawTitle)) {
+        const fallbackRange = rawTitle + " (BJT)";
+        setTextWithTitle(rangeEl, fallbackRange);
+        rangeEl.title = "时区解析失败：显示原值并附带 (BJT) 提示 · 原市场编号 " + marketId;
+      } else {
+        setTextWithTitle(rangeEl, "北京时间 —");
+        rangeEl.title = "等待市场起止时间数据 · 原市场编号 " + marketId;
+      }
+    }
+
+    $("#timelineText").textContent = t.valid
+      ? ("已过 " + fmt(t.elapsed_seconds, 0) + "s / 剩余 " + fmt(t.remaining_seconds, 0) + "s · 进度 " + fmt((Number(t.progress_ratio) || 0) * 100, 1) + "% · " + (t.in_entry_window ? "允许建仓" : (t.in_stop_window ? "尾盘止损窗" : "持仓管理区")))
+      : "等待时间轴数据";
+
+    const segEl = $("#timelineSegments");
+    if (segEl) {
+      const segs = Array.isArray(t.segments) ? t.segments : [];
+      if (!segs.length) {
+        segEl.innerHTML = '<div class="timeline-seg manage" style="width:100%">等待时间轴</div>';
+      } else {
+        let html = "";
+        segs.forEach((seg) => {
+          const width = Math.max(0, (Number(seg.end_ratio) - Number(seg.start_ratio)) * 100);
+          const cls = String(seg.key || "manage").replace("+", "\\+");
+          html += '<div class="timeline-seg ' + cls + (seg.active ? " active" : "") + '" style="width:' + width.toFixed(3) + '%" title="' + esc(seg.label || seg.key) + '">' + esc(seg.label || "") + '</div>';
+        });
+        const pct = Math.max(0, Math.min(100, Number(t.progress_ratio || 0) * 100));
+        html += '<div class="timeline-progress" style="left:' + pct.toFixed(3) + '%"></div>';
+        segEl.innerHTML = html;
+      }
+    }
+
+    const yes = (s.orderbook && s.orderbook.yes) || {};
+    const no = (s.orderbook && s.orderbook.no) || {};
+    const yesBid = yes.best_bid || null, yesAsk = yes.best_ask || null, noBid = no.best_bid || null, noAsk = no.best_ask || null;
+    $("#statYes").textContent = yesBid || yesAsk ? (fmtPx(yesBid && yesBid.price) + " / " + fmtPx(yesAsk && yesAsk.price)) : "—";
+    $("#statNo").textContent = noBid || noAsk ? (fmtPx(noBid && noBid.price) + " / " + fmtPx(noAsk && noAsk.price)) : "—";
+    const depthYes = yesAsk ? yesAsk.price * yesAsk.size : 0;
+    const depthNo = noAsk ? noAsk.price * noAsk.size : 0;
+    const spread = (yesBid && yesAsk) ? (yesAsk.price - yesBid.price) : null;
+    $("#statDepth").textContent = s.orderbook ? ("价差 " + fmt(spread, 3) + " · YES " + fmt(depthYes, 1) + " / NO " + fmt(depthNo, 1)) : "—";
+    $("#statReason").textContent = (s.skip_reason && s.skip_reason !== "NONE" ? "[" + s.skip_reason + "] " : "") + (s.last_reason || "—");
+
+    const rows = $("#bookRows");
+    if (rows) {
+      const items = [];
+      if (yesAsk) items.push(["YES Ask", yesAsk.price, yesAsk.size]);
+      if (yesBid) items.push(["YES Bid", yesBid.price, yesBid.size]);
+      if (noAsk) items.push(["NO Ask", noAsk.price, noAsk.size]);
+      if (noBid) items.push(["NO Bid", noBid.price, noBid.size]);
+      rows.innerHTML = items.length ? items.map((it) => '<div class="book-row"><span>' + it[0] + '</span><span>' + fmtPx(it[1]) + '</span><span>' + fmt(it[2], 2) + '</span></div>').join("") : '<div class="empty">盘口暂无数据</div>';
+    }
+  }
+
+  function statusRow(k, v, cls) {
+    return '<div class="status-row"><span class="k">' + esc(k) + '</span><span class="v ' + (cls || "") + '">' + v + '</span></div>';
+  }
+
+  function renderPositions(s) {
+    const summary = $("#positionSummary");
+    const tableWrap = $("#settlementTableWrap");
+    const pos = s.position;
+    const settlement = s.settlement || {};
+    $("#settlementSummary").textContent = (settlement.enabled ? "SETTLEMENT" : "AUTO_TP_SL") + " · PENDING " + (settlement.pending_count || 0) + " · 宽限 " + fmt(settlement.grace_seconds, 0) + "s";
+    let html = "";
+    if (pos) {
+      const d = s.daily || {};
+      html += statusRow("市场 / 方向", esc(pos.outcome) + " · " + esc(pos.market_id));
+      html += statusRow("状态 / 生命周期", esc(pos.state_label || pos.state) + " / " + esc(pos.lifecycle_state || pos.state));
+      html += statusRow("入场均价 / 剩余份数", fmt(pos.entry_price, 4) + " × " + fmt(pos.remaining_qty, 2) + "（总量 " + fmt(pos.total_qty, 2) + "）");
+      html += statusRow("当前买一 / 浮动盈亏", fmt(pos.current_bid, 4) + " / " + fmt(pos.unrealized_pnl, 4) + " USDT", Number(pos.unrealized_pnl) >= 0 ? "green" : "red");
+      html += statusRow("累计实现盈亏", fmt(pos.realized_pnl, 4) + " USDT", Number(pos.realized_pnl) >= 0 ? "green" : "red");
+      if (pos.settlement) {
+        html += statusRow("结算阶段", esc(pos.settlement.phase) + (pos.settlement.outcome_result ? " · 结果 " + esc(pos.settlement.outcome_result) : "") + (pos.settlement.settlement_key ? " · key=" + esc(pos.settlement.settlement_key) : ""));
+      }
+      void d;
+    } else {
+      html = '<div class="empty">当前无持仓</div>';
+    }
+    summary.innerHTML = html;
+
+    const rows = Array.isArray(settlement.positions) ? settlement.positions : [];
+    if (!rows.length) {
+      tableWrap.innerHTML = '<div class="empty">暂无持仓生命周期记录</div>';
+    } else {
+      let tb = '<table><thead><tr><th>市场</th><th>方向</th><th>阶段</th><th class="num">入场</th><th class="num">份额</th><th class="num">净盈亏</th><th>结算键</th></tr></thead><tbody>';
+      rows.forEach((r) => {
+        const cls = r.phase === "SETTLED" ? "green" : (r.phase === "MANUAL_CLOSED" ? "amber" : (r.phase === "PENDING_SETTLEMENT" ? "blue" : ""));
+        tb += '<tr><td title="' + esc(r.market_id) + '">' + esc(r.market_id) + '</td><td>' + esc(r.outcome || "") + '</td><td class="' + cls + '">' + esc(r.phase || "") + (r.phase === "PENDING_SETTLEMENT" && r.grace_remaining_seconds !== undefined ? '<br><span class="dim">grace ' + fmt(r.grace_remaining_seconds, 0) + 's</span>' : '') + '</td><td class="num">' + fmtPx(r.entry_price) + '</td><td class="num">' + fmt(r.remaining_qty, 2) + '</td><td class="num ' + (Number(r.net_pnl) >= 0 ? "green" : "red") + '">' + (r.phase === "SETTLED" || r.phase === "MANUAL_CLOSED" ? (Number(r.net_pnl) >= 0 ? "+" : "") + fmt(r.net_pnl, 4) : "—") + '</td><td class="mono">' + esc(r.settlement_key || "—") + '</td></tr>';
+      });
+      tb += '</tbody></table>';
+      tableWrap.innerHTML = tb;
+    }
+  }
+
+  function renderKline(s) {
+    const k = s.kline || {};
+    const cfg = s.config || {};
+    const sourceEl = $("#klineSource");
+    const fetchedTime = formatBjtTimeOnly(k.fetched_at);
+    const fetchedLabel = fetchedTime
+      ? " · " + fetchedTime + " BJT"
+      : (k.fetched_at ? " · " + fallbackWithBjt(k.fetched_at, "—") : "");
+    setTextWithTitle(sourceEl, (k.source || "none") + (k.stale ? " · STALE" : "") + fetchedLabel);
+    if (k.fetched_at) {
+      sourceEl.title = "最近取数（北京时间）：" + formatBjtDateTime(k.fetched_at, fallbackWithBjt(k.fetched_at, "—"));
+    }
+    const box = $("#klineSummary");
+    const mode = String(cfg.entry_signal_mode || "PRICE_ONLY").toUpperCase();
+    const bollEnabled = Boolean(cfg.boll_enabled) && String(cfg.boll_mode || "OFF").toUpperCase() === "MID_FILTER";
+    const patternEnabled = Boolean(cfg.pattern_up_enabled) || Boolean(cfg.pattern_down_enabled) || Boolean(cfg.streak_enabled);
+    if (!k.fetched_at && !k.boll_mid && (!k.source || k.source === "none")) {
+      const off = (mode === "PRICE_ONLY" && !bollEnabled && !cfg.exit_on_boll_mid);
+      box.innerHTML = '<div class="empty">' + (off ? "PRICE_ONLY 且布林 OFF：无需 K 线，保持零网络依赖" : "尚未取得 K 线信号（等待下一轮 / 主备源降级）") + '</div>';
+      return;
+    }
+    const anchorText = formatBjtDateTimeOnly(k.anchor_ms) || (k.anchor_ms ? fallbackWithBjt(k.anchor_ms, "—") : "—");
+    const dirLabel = (v) => ({ ABOVE: "ABOVE · 中轨上方", BELOW: "BELOW · 中轨下方", AT: "AT · 位于中轨", UNKNOWN: "UNKNOWN · 未知" }[String(v || "UNKNOWN").toUpperCase()] || String(v || "UNKNOWN"));
+    const allowText = (up, down) => (up && down) ? "双向允许" : (up ? "仅允许买涨(YES)" : (down ? "仅允许买跌(NO)" : "双向拦截"));
+    const gateText = (enabled, up, down) => {
+      if (!enabled) return "未启用（不产生形态信号）";
+      return "买涨=" + (up ? "通过" : "未通过") + " / 买跌=" + (down ? "通过" : "未通过");
+    };
+    const bollGateText = () => {
+      if (!bollEnabled) return "未启用（不限制方向）";
+      const p = String(k.boll_position || "UNKNOWN").toUpperCase();
+      if (p === "ABOVE") return "中轨上方 → 仅允许买涨";
+      if (p === "BELOW") return "中轨下方 → 仅允许买跌";
+      if (p === "AT") return "位于中轨 → 双向拦截";
+      return "数据不足 → 无法判定";
+    };
+    const blockedHint = (() => {
+      if (mode === "PRICE_ONLY") return "PRICE_ONLY：不使用形态门禁（仅价格/盘口" + (bollEnabled ? " + 布林方向过滤" : "") + "）。";
+      if (!patternEnabled) return "当前为 " + mode + " 但形态未启用（pattern_up/pattern_down/streak 均关闭），形态门禁无有效信号，已拦截入场。";
+      return "";
+    })();
+    const reasonText = "[" + esc(k.reason || "NONE") + "] " + esc(k.detail || "—");
+    let html = "";
+    html += statusRow("信号模式", esc(mode) + " · 最终允许方向（交集）：" + esc(allowText(Boolean(k.allow_up), Boolean(k.allow_down))), (k.allow_up || k.allow_down) ? "green" : "amber");
+    html += statusRow("布林方向", esc(dirLabel(k.boll_position)) + " · close " + fmt(k.close, 4) + " / MB " + fmt(k.boll_mid, 4), bollEnabled ? "" : "muted");
+    html += statusRow("布林门禁", esc(bollGateText()), (bollEnabled && String(k.boll_position || "").toUpperCase() === "AT") ? "amber" : "");
+    html += statusRow("形态/连阳连阴门禁", esc(gateText(mode !== "PRICE_ONLY" && patternEnabled, Boolean(k.up_signal), Boolean(k.down_signal))), (!patternEnabled && mode !== "PRICE_ONLY") ? "amber" : "");
+    html += statusRow("方向阻断原因", "买涨：" + esc(k.up_block_reason || (k.allow_up ? "NONE" : "—")) + (k.up_detail ? "（" + esc(k.up_detail) + "）" : "") + "；买跌：" + esc(k.down_block_reason || (k.allow_down ? "NONE" : "—")) + (k.down_detail ? "（" + esc(k.down_detail) + "）" : ""), (k.allow_up || k.allow_down) ? "" : "amber");
+    if (blockedHint) html += statusRow("提示", esc(blockedHint), "amber");
+    html += statusRow("综合原因", reasonText, (k.allow_up || k.allow_down) ? "" : "amber");
+    html += statusRow("上轨 / 下轨 / 相对位置", fmt(k.boll_upper, 4) + " / " + fmt(k.boll_lower, 4) + " · " + (k.boll_distance_pct === null || k.boll_distance_pct === undefined ? "—" : ((Number(k.boll_distance_pct) >= 0 ? "+" : "") + fmt(k.boll_distance_pct, 3) + "%")));
+    html += statusRow("源 / 截至锚点 (BJT) / 连续性", esc(k.source || "—") + " · anchor=" + esc(anchorText) + " · continuous=" + String(k.continuous) + (k.gap_trimmed ? " · gap_trimmed" : ""));
+    const candles = Array.isArray(k.candles) ? k.candles : [];
+    if (candles.length) {
+      html += statusRow("近 " + candles.length + " 根（O→C）", candles.map((c) => fmtPx(c.open) + "→" + fmtPx(c.close) + (c.is_doji ? "(十字)" : "")).join(" · "));
+    }
+    box.innerHTML = html;
+  }
+
+  function renderDaily(s) {
+    const d = s.daily || {};
+    const dailyDateEl = $("#dailyDate");
+    let bjtDay = formatBjtDateOnly(s.server_time_iso || s.server_time);
+    if (!bjtDay) bjtDay = formatBjtDateOnly(d.updated_at) || formatBjtDateOnly(d.trade_date);
+    if (bjtDay) {
+      dailyDateEl.textContent = bjtDay + " BJT";
+      dailyDateEl.title = "北京时间自然日（Asia/Shanghai, UTC+8）；后端账本交易日保持不变";
+    } else {
+      const dailyFallback = fallbackWithBjt(d.trade_date, "—");
+      dailyDateEl.textContent = dailyFallback;
+      dailyDateEl.title = dailyFallback;
+    }
+    const pnlEl = $("#dailyPnl");
+    pnlEl.textContent = (Number(d.realized_pnl) >= 0 ? "+" : "") + fmt(d.realized_pnl, 4);
+    pnlEl.className = "v " + (Number(d.realized_pnl) >= 0 ? "green" : "red");
+    const stats = s.stats || {};
+    $("#dailyTrades").textContent = String(d.trades === undefined ? 0 : d.trades) + " / " + String(stats.open_orders === undefined ? 0 : stats.open_orders);
+    $("#dailyLossUsed").textContent = fmt(d.loss_used_usdt, 4) + " USDT";
+    $("#dailyBuffer").textContent = fmt(d.buffer_usdt, 4) + " USDT";
+  }
+
+  function renderOrders(s) {
+    const orders = Array.isArray(s.orders) ? s.orders : [];
+    const openCount = Array.isArray(s.open_orders) ? s.open_orders.length : orders.filter((o) => ["OPEN", "PENDING"].includes(String(o.status || "").toUpperCase())).length;
+    $("#orderSummary").textContent = orders.length + " 笔 / 未成交 " + openCount;
+    const wrap = $("#ordersTableWrap");
+    if (!orders.length) { wrap.innerHTML = '<div class="empty">暂无订单</div>'; return; }
+    let html = '<table><thead><tr><th title="北京时间（Asia/Shanghai, UTC+8）">时间 (BJT)</th><th>市场</th><th>方向</th><th>用途</th><th>状态</th><th class="num">价格</th><th class="num">份数</th><th class="num">实现 PnL</th><th>操作</th></tr></thead><tbody>';
+    orders.forEach((o) => {
+      const st = String(o.status || "").toUpperCase();
+      const cancellable = ["OPEN", "PENDING"].includes(st);
+      const stCls = st === "FILLED" ? "green" : (["REJECTED", "CANCELLED", "EXPIRED", "INVALIDATED"].includes(st) ? "amber" : "blue");
+      const pnl = Number(o.realized_pnl || 0);
+      const timeText = formatBjtTime(o.created_at, "--:--:--");
+      const timeTitle = formatBjtDateTime(o.created_at, o.created_at ? String(o.created_at).trim() + " (BJT)" : "—");
+      const oid = esc(o.local_order_id || "");
+      const action = cancellable
+        ? '<button type="button" class="btn small cancel-one-btn" data-order-id="' + oid + '" data-market-id="' + esc(o.market_id || "") + '">撤单</button><div class="manual-error" data-cancel-error="' + oid + '"></div>'
+        : '<span class="muted">—</span>';
+      html += '<tr>'
+        + '<td class="mono" title="' + esc(timeTitle) + '">' + esc(timeText) + '</td>'
+        + '<td title="' + esc(o.market_id) + '">' + esc(o.market_id) + '</td>'
+        + '<td>' + esc(o.side) + ' ' + esc(o.outcome) + '</td>'
+        + '<td>' + esc(o.purpose) + '</td>'
+        + '<td class="' + stCls + '">' + esc(st) + '</td>'
+        + '<td class="num">' + fmtPx(o.avg_fill_price || o.price) + '</td>'
+        + '<td class="num">' + fmt(o.qty, 2) + '</td>'
+        + '<td class="num ' + (pnl >= 0 ? "green" : "red") + '">' + (o.side === "SELL" ? (pnl >= 0 ? "+" : "") + fmt(pnl, 4) : "—") + '</td>'
+        + '<td>' + action + '</td>'
+        + '</tr>';
+    });
+    html += '</tbody></table>';
+    wrap.innerHTML = html;
+    bindOrderCancelButtons();
+  }
+
+  function renderStair(s) {
+    const cfg = s.config || {};
+    const st = s.stair || {};
+    const mm = s.money_management || {};
+    const br = s.breaker || {};
+    const auth = s.auth || {};
+    const posList = Array.isArray(s.positions) ? s.positions : [];
+    const active = posList.filter((p) => p.state !== "FLAT" && p.lifecycle_state !== "SETTLED" && p.lifecycle_state !== "MANUAL_CLOSED").length;
+    let html = "";
+    html += statusRow("资金管理模式", esc(st.mode || cfg.money_management_mode || "FLAT") + " · 档位 " + esc(st.level || 1) + " · 倍率 " + fmt(st.multiplier, 2));
+    html += statusRow("楼梯倍率表", esc((Array.isArray(st.ladder) ? st.ladder : (cfg.stair_ladder || [])).join(" → ")));
+    html += statusRow("盈利后策略 / 最近 PnL", esc(st.win_policy || cfg.stair_win_policy || "—") + " / " + (st.last_pnl === null || st.last_pnl === undefined ? "—" : fmt(st.last_pnl, 4) + " USDT"));
+    html += statusRow("最近幂等键", '<span class="mono" style="font-size:10px">' + esc(st.last_settlement_key || "—") + '</span>');
+    html += statusRow("本笔预算夹断", fmt(mm.base_order_usdt, 2) + " × " + fmt(mm.multiplier, 2) + " → max " + fmt(mm.after_max_order_usdt, 2) + " → 日额度 " + fmt(mm.after_daily_quota_usdt, 2) + " → 深度 " + fmt(mm.depth_usdt, 2) + " = <b>" + fmt(mm.final_budget_usdt, 2) + " USDT</b>");
+    html += statusRow("熔断锁存 / 状态", (br.latched ? "已锁存" : (br.active ? "触发中" : "未触发")) + " · 处理=" + String(br.handled) + " · 交易日 " + esc(br.trade_date || "—"), br.active || br.latched ? "amber" : "green");
+    html += statusRow("账户模式 / 鉴权", esc(auth.mode || s.mode || "—") + " · authenticated=" + String(Boolean(auth.authenticated)) + " · dry_run=" + String(Boolean(s.dry_run)));
+    html += statusRow("活跃持仓 / 未成交", String(active) + " / " + String((s.stats && s.stats.open_orders) || 0));
+    $("#stairSummary").innerHTML = html;
+  }
+
+  function renderLogs(s) {
+    const logs = Array.isArray(s.logs) ? s.logs.slice().reverse().slice(0, 120) : [];
+    $("#logCount").textContent = logs.length + " 条";
+    const box = $("#logList");
+    if (!logs.length) { box.innerHTML = '<div class="empty">暂无日志</div>'; return; }
+    box.innerHTML = logs.map((l) => {
+      const timeText = msToTime(l.ts);
+      const timeTitle = formatBjtDateTime(l.ts, l.ts ? String(l.ts).trim() + " (BJT)" : "—");
+      return '<div class="log-line ' + esc(l.level || "") + '"><span class="t" title="' + esc(timeTitle) + '">' + esc(timeText) + '</span><span class="cat">' + esc(l.category || "") + '</span><span class="m">' + esc(l.message || "") + '</span></div>';
+    }).join("");
+  }
+
+  function renderManual(s) {
+    const cfg = s.config || {};
+    const m = s.market || {};
+    const t = s.timeline || {};
+    const pos = s.position;
+    const cd = s.cooldowns || {};
+    const manualPill = $("#manualMarketPill");
+    manualPill.textContent = "当前市场 " + (m.market_id || "—");
+    manualPill.title = "原市场编号：" + (m.market_id || "—");
+    const refTime = s.server_time_iso || s.server_time || t.start_ts || m.start_ts;
+    const manualTitle = safeMarketTitle(m.title || "等待市场数据…", refTime) + (cfg.exit_policy === "SETTLEMENT" ? " · 到期结算模式" : " · 自动止盈止损模式");
+    setTextWithTitle("#manualMarketTitle", manualTitle);
+    $("#manualPositionHint").textContent = pos ? ("当前持仓：" + pos.outcome + " × " + fmt(pos.remaining_qty, 2) + " 份 @ " + fmt(pos.entry_price, 4) + " · " + (pos.state_label || pos.state)) : "当前无持仓（手工平仓需先有持仓）";
+    const parts = [];
+    if (Number(cd.insufficient_shares) > 0) parts.push("份额不足冷却 " + fmt(cd.insufficient_shares, 1) + "s");
+    if (Number(cd.exchange_not_approved) > 0) parts.push("拒单冷却 " + fmt(cd.exchange_not_approved, 0) + "s");
+    $("#manualCooldownHint").textContent = parts.length ? ("冷却：" + parts.join(" / ")) : "冷却：无";
+  }
+
+  function renderAll(s) {
+    status = s;
+    renderTopStatus(s);
+    renderMarket(s);
+    renderPositions(s);
+    renderKline(s);
+    renderDaily(s);
+    renderOrders(s);
+    renderStair(s);
+    renderLogs(s);
+    renderManual(s);
+  }
+
+  function refreshStatus() {
+    return fetch("/api/status", { cache: "no-store" }).then(async (res) => {
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const s = await res.json();
+      renderAll(s);
+      if (s.config && (!configLoadedOnce || !configDirty)) {
+        fillForm(s.config);
+        configLoadedOnce = true;
+      }
+      configLoadErrorShown = false;
+      return s;
+    }).catch((err) => {
+      if (!configLoadErrorShown) {
+        configLoadErrorShown = true;
+        toast("状态获取失败：" + err.message, true);
+      }
+    });
+  }
+
+  // ================================================================ 手工交易（防抖 + 按钮旁错误提示 + 幂等键）
+  function genRequestId(prefix) {
+    try {
+      if (window.crypto && typeof window.crypto.randomUUID === "function") return prefix + "-" + window.crypto.randomUUID();
+    } catch (_) { /* ignore */ }
+    return prefix + "-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
+  }
+
+  function resetManualError(el) {
+    if (!el) return;
+    el.textContent = "";
+    el.classList.remove("ok");
+  }
+
+  function setManualError(el, msg, isOk) {
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.toggle("ok", Boolean(isOk));
+  }
+
+  function optionalNumber(id) {
+    const el = $(id);
+    if (!el) return undefined;
+    const raw = String(el.value || "").trim();
+    if (raw === "") return undefined;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) throw new Error("输入不是有效数字");
+    return n;
+  }
+
+  function manualBuy() {
+    const btn = $("#manualBuyBtn");
+    const errEl = $("#manualBuyError");
+    if (!btn || !errEl) return;
+    const now = Date.now();
+    if (manualState.buyBusy) { setManualError(errEl, "上一笔手工买入请求仍在处理中，请稍候"); return; }
+    if (now - manualState.buyLast < MANUAL_DEBOUNCE_MS) { setManualError(errEl, "点击过快：已防抖（800ms）忽略重复请求"); return; }
+    let payload;
+    try {
+      payload = {
+        client_request_id: genRequestId("manual-buy"),
+        market_id: (status && status.market && status.market.market_id) || undefined,
+        outcome: String(($("#manualOutcome") || {}).value || "YES").toUpperCase(),
+      };
+      const price = optionalNumber("#manualPrice");
+      const qty = optionalNumber("#manualQty");
+      const amount = optionalNumber("#manualAmount");
+      if (price !== undefined) payload.price = price;
+      if (qty !== undefined) payload.qty = qty;
+      if (amount !== undefined) payload.amount_usdt = amount;
+    } catch (err) {
+      setManualError(errEl, "参数错误：" + err.message);
+      return;
+    }
+    manualState.buyBusy = true;
+    manualState.buyLast = now;
+    btn.disabled = true;
+    resetManualError(errEl);
+    setManualError(errEl, "提交中…", true);
+    fetch("/api/manual/order", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then(async (res) => {
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body.ok) {
+        const detail = body.error || (typeof body.detail === "string" ? body.detail : (Array.isArray(body.detail) ? body.detail.map((d) => d.msg || "").join("；") : "")) || ("HTTP " + res.status);
+        throw new Error(detail);
+      }
+      const fill = body.fill;
+      setManualError(errEl, "✓ 已受理 " + payload.outcome + " @" + fmt(body.price, 3) + " × " + fmt(body.qty, 2) + " 份" + (fill ? "（已成交）" : "（挂单等待 Maker 成交）") + (body.idempotent ? " · 幂等重放" : ""), true);
+      toast("手工买入已提交", false);
+      refreshStatus();
+    }).catch((err) => {
+      setManualError(errEl, "✗ 手工买入失败：" + err.message);
+    }).finally(() => {
+      manualState.buyBusy = false;
+      btn.disabled = false;
+    });
+  }
+
+  function manualClose() {
+    const btn = $("#manualCloseBtn");
+    const errEl = $("#manualCloseError");
+    if (!btn || !errEl) return;
+    const now = Date.now();
+    if (manualState.closeBusy) { setManualError(errEl, "上一笔手工平仓请求仍在处理中，请稍候"); return; }
+    if (now - manualState.closeLast < MANUAL_DEBOUNCE_MS) { setManualError(errEl, "点击过快：已防抖（800ms）忽略重复请求"); return; }
+    const payload = {
+      client_request_id: genRequestId("manual-close"),
+      market_id: (status && status.market && status.market.market_id) || undefined,
+    };
+    manualState.closeBusy = true;
+    manualState.closeLast = now;
+    btn.disabled = true;
+    resetManualError(errEl);
+    setManualError(errEl, "提交中…", true);
+    fetch("/api/manual/close", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then(async (res) => {
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body.ok) {
+        const detail = body.error || (typeof body.detail === "string" ? body.detail : (Array.isArray(body.detail) ? body.detail.map((d) => d.msg || "").join("；") : "")) || ("HTTP " + res.status);
+        throw new Error(detail);
+      }
+      const fill = body.fill;
+      setManualError(errEl, "✓ 平仓已受理 " + fmt(body.qty, 2) + " 份 @" + fmt(body.price, 3) + (fill ? "（已成交，PnL " + fmt(fill.realized_pnl, 4) + " USDT）" : "（等待成交）") + (body.idempotent ? " · 幂等重放" : ""), true);
+      toast("手工平仓已提交", false);
+      refreshStatus();
+    }).catch((err) => {
+      setManualError(errEl, "✗ 手工平仓失败：" + err.message);
+    }).finally(() => {
+      manualState.closeBusy = false;
+      btn.disabled = false;
+    });
+  }
+
+  function setCancelAllFeedback(msg, isError) {
+    const el = $("#cancelAllFeedback");
+    if (!el) return;
+    el.textContent = msg || "";
+    el.classList.toggle("error", Boolean(isError && msg));
+    el.classList.toggle("ok", Boolean(!isError && msg));
+  }
+
+  async function cancelAllOrders() {
+    const btn = $("#cancelAllBtn");
+    const now = Date.now();
+    if (cancelState.allBusy) { setCancelAllFeedback("上一笔全部撤单请求仍在处理中，请稍候", true); return; }
+    if (now - cancelState.allLast < MANUAL_DEBOUNCE_MS) { setCancelAllFeedback("点击过快：已防抖（800ms）忽略重复请求", true); return; }
+    if (!window.confirm("确认撤销当前未成交挂单？此操作将调用全部撤单接口。")) return;
+    cancelState.allBusy = true;
+    cancelState.allLast = now;
+    if (btn) btn.disabled = true;
+    setCancelAllFeedback("提交中…", false);
+    try {
+      const res = await fetch("/api/orders/cancel_all", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ client_request_id: genRequestId("cancel-all"), reason: "手工全部撤单" }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || body.ok === false) {
+        const detail = body.error || body.message || (typeof body.detail === "string" ? body.detail : (Array.isArray(body.detail) ? body.detail.map((d) => d.msg || "").join("；") : "")) || ("HTTP " + res.status);
+        throw new Error(detail);
+      }
+      const report = body.report || {};
+      const cancelled = Array.isArray(report.cancelled) ? report.cancelled.length : 0;
+      const failed = Array.isArray(report.failed) ? report.failed.length : 0;
+      setCancelAllFeedback("✓ 全部撤单完成：取消 " + cancelled + " 笔，失败 " + failed + " 笔" + (body.idempotent ? " · 幂等重放" : ""), false);
+      toast("全部撤单完成", false);
+      refreshStatus();
+    } catch (err) {
+      setCancelAllFeedback("✗ 全部撤单失败：" + err.message, true);
+    } finally {
+      cancelState.allBusy = false;
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function cancelOneOrder(localOrderId, rowBtn) {
+    const oid = String(localOrderId || "").trim();
+    const errEl = rowBtn && rowBtn.parentElement ? rowBtn.parentElement.querySelector('[data-cancel-error]') : null;
+    if (!oid) return;
+    if (cancelState.rowBusy[oid]) { if (errEl) { errEl.textContent = "请求处理中…"; errEl.classList.remove("ok"); } return; }
+    cancelState.rowBusy[oid] = true;
+    if (rowBtn) rowBtn.disabled = true;
+    if (errEl) { errEl.textContent = "提交中…"; errEl.classList.add("ok"); }
+    try {
+      const res = await fetch("/api/orders/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ local_order_id: oid, client_request_id: genRequestId("cancel-one"), reason: "手工撤单" }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || body.ok === false) {
+        const detail = body.error || body.message || (typeof body.detail === "string" ? body.detail : (Array.isArray(body.detail) ? body.detail.map((d) => d.msg || "").join("；") : "")) || ("HTTP " + res.status);
+        throw new Error(detail);
+      }
+      if (errEl) { errEl.textContent = "✓ " + (body.message || "已撤单") + (body.idempotent ? " · 幂等重放" : ""); errEl.classList.add("ok"); }
+      toast("撤单完成", false);
+      refreshStatus();
+    } catch (err) {
+      if (errEl) { errEl.textContent = "✗ " + err.message; errEl.classList.remove("ok"); }
+    } finally {
+      cancelState.rowBusy[oid] = false;
+      if (rowBtn) rowBtn.disabled = false;
+    }
+  }
+
+  function bindOrderCancelButtons() {
+    $$(".cancel-one-btn", $("#ordersTableWrap")).forEach((btn) => {
+      if (btn.dataset.bound === "1") return;
+      btn.dataset.bound = "1";
+      btn.addEventListener("click", () => cancelOneOrder(btn.dataset.orderId, btn));
+    });
+  }
+
+  // ================================================================ 绑定事件
+  function bindEvents() {
+    const toggleBtn = $("#toggleBtn");
+    if (toggleBtn) {
+      toggleBtn.addEventListener("click", () => {
+        if (togglePending) return;
+        const target = !(status && status.running);
+        togglePending = true;
+        setToggleError("");
+        setToggleNotice("", false);
+        renderToggleButton(Boolean(status && status.running));
+        fetch("/api/toggle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ running: target }),
+        }).then(async (res) => {
+          const body = await res.json().catch(() => ({}));
+          if (!res.ok || !body.ok) throw new Error(body.detail || body.message || ("HTTP " + res.status));
+          const running = Boolean(body.running);
+          if (status) status.running = running;
+          renderToggleButton(running);
+          setToggleNotice(running ? "已启动自动交易" : "已停止自动交易", false);
+          refreshStatus();
+        }).catch((err) => {
+          setToggleError("操作失败：" + (err && err.message ? err.message : String(err)));
+          renderToggleButton(Boolean(status && status.running));
+        }).finally(() => {
+          togglePending = false;
+          renderToggleButton(Boolean(status && status.running));
+        });
+      });
+    }
+    const refreshBtn = $("#refreshBtn");
+    if (refreshBtn) refreshBtn.addEventListener("click", () => refreshStatus());
+    const themeBtn = $("#themeToggleBtn");
+    if (themeBtn) {
+      themeBtn.addEventListener("click", () => {
+        const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+        applyTheme(cur === "dark" ? "light" : "dark", true);
+      });
+    }
+
+    const form = $("#configForm");
+    if (form) {
+      form.addEventListener("submit", (e) => { e.preventDefault(); saveConfig("entry_filter"); });
+      form.addEventListener("input", (e) => {
+        markGroupDirty(groupFromTarget(e.target) || "entry_filter");
+        applyExitPolicyUI();
+        applySignalModeUI();
+        applyMoneyModeUI();
+      });
+      form.addEventListener("change", (e) => {
+        markGroupDirty(groupFromTarget(e.target) || "entry_filter");
+        applyExitPolicyUI();
+        applySignalModeUI();
+        applyMoneyModeUI();
+        if (e.target && e.target.dataset && e.target.dataset.key === "exit_mode") syncSeg("exit_mode");
+      });
+    }
+    $$(".config-save-btn").forEach((btn) => {
+      btn.addEventListener("click", () => saveConfig(btn.dataset.saveGroup || "entry_filter"));
+    });
+    // 标签悬停提示：完整展示被单行截断的字段名 / key
+    $$("#configForm .field label, #manualPanel .field label").forEach((label) => {
+      if (!label.title) label.title = label.textContent.trim().replace(/\s+/g, " ");
+    });
+    $$("[data-seg]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (btn.disabled) return;
+        const segName = btn.dataset.seg;
+        const hidden = $$("[data-key]").find((el) => el.dataset.key === segName);
+        if (!hidden || hidden.disabled) return;
+        hidden.value = btn.dataset.value;
+        markGroupDirty(groupFromTarget(hidden) || "exit");
+        syncSeg(segName);
+      });
+    });
+    const mb = $("#manualBuyBtn");
+    if (mb) mb.addEventListener("click", manualBuy);
+    const mc = $("#manualCloseBtn");
+    if (mc) mc.addEventListener("click", manualClose);
+    const cancelAllBtn = $("#cancelAllBtn");
+    if (cancelAllBtn) cancelAllBtn.addEventListener("click", cancelAllOrders);
+  }
+
+  // 暴露给调试/自检（不依赖外部库）
+  window.readForm = readForm;
+  window.fillForm = fillForm;
+  window.applyExitPolicyUI = applyExitPolicyUI;
+  window.applySignalModeUI = applySignalModeUI;
+  window.formatBeijingDate = formatBjtDate;
+  window.formatBeijingTime = formatBjtTime;
+  window.formatBeijingDateTime = formatBjtDateTime;
+  window.formatBeijingRange = formatBjtRange;
+  window.parseBackendTime = parseBackendTime;
+  window.PREDICT_CONSOLE = {
+    readForm: readForm,
+    fillForm: fillForm,
+    refreshStatus: refreshStatus,
+    applyExitPolicyUI: applyExitPolicyUI,
+    applySignalModeUI: applySignalModeUI,
+    formatBeijingDate: formatBjtDate,
+    formatBeijingTime: formatBjtTime,
+    formatBeijingDateTime: formatBjtDateTime,
+    formatBeijingRange: formatBjtRange,
+    parseBackendTime: parseBackendTime,
+  };
+
+  document.addEventListener("DOMContentLoaded", () => {
+    initTheme();
+    bindEvents();
+    renderToggleButton(false);
+    syncSeg("exit_mode");
+    applyExitPolicyUI();
+    applySignalModeUI();
+    applyMoneyModeUI();
+    refreshStatus();
+    setInterval(refreshStatus, 1000);
+  });
+})();
+</script>
+</body>
+</html>
