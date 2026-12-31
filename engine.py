@@ -700,8 +700,15 @@ class TradingEngine:
         aux_pos = self.aux.get_position(market.market_id)
         in_settlement = aux_pos is not None and aux_pos.get("phase") == "PENDING_SETTLEMENT"
 
-        # 6.5) 极简模式：停用布林/K线实时联动（保留配置兼容，不参与实时决策）
-        # await self._refresh_kline_signal(market, cfg, now)
+        # 6.5) Refresh K-line signal (used by streak reversal strategy / filters / boll exit).
+        need_kline = (
+            bool(cfg.streak_enabled)
+            or cfg.entry_signal_mode != "PRICE_ONLY"
+            or cfg.effective_boll_filter
+            or bool(cfg.exit_on_boll_mid)
+        )
+        if need_kline:
+            await self._refresh_kline_signal(market, cfg, now)
 
         # 7) 出场规则（TP1 / TP2 / 尾盘止损；SETTLEMENT 模式不挂预置止盈止损卖单）
         if now < market.end_ts and not in_settlement and position is not None and position.state != "FLAT":
@@ -1468,6 +1475,33 @@ class TradingEngine:
                 )
 
     # ------------------------------------------------------------------ K 线信号 / 出场规则
+    def _streak_signal_candle_key(self, market: Market, sig: KlineSignal | None) -> str | None:
+        if sig is None:
+            return None
+        close_ms = getattr(sig, 'last_candle_close_ms', None)
+        if close_ms is None:
+            return None
+        return f"{market.market_id}:{int(close_ms)}"
+
+    def _mark_streak_signal_used(self, market: Market, sig: KlineSignal | None) -> None:
+        key = self._streak_signal_candle_key(market, sig)
+        if key is None:
+            return
+        if not hasattr(self, '_used_streak_signal_keys'):
+            self._used_streak_signal_keys = set()
+        self._used_streak_signal_keys.add(key)
+        # keep bounded
+        if len(self._used_streak_signal_keys) > 5000:
+            # drop oldest-ish by arbitrary trim
+            self._used_streak_signal_keys = set(list(self._used_streak_signal_keys)[-2000:])
+
+    def _streak_signal_already_used(self, market: Market, sig: KlineSignal | None) -> bool:
+        key = self._streak_signal_candle_key(market, sig)
+        if key is None:
+            return False
+        used = getattr(self, '_used_streak_signal_keys', None)
+        return isinstance(used, set) and key in used
+
     async def _refresh_kline_signal(self, market: Market, cfg: StrategyConfig, now: float) -> KlineSignal:
         result: KlineFetchResult | None = None
         try:
@@ -1783,15 +1817,16 @@ class TradingEngine:
             )
             return
 
-        # K 线信号（PRICE_ONLY 且未启用布林过滤时不依赖 K 线）
-        # streak strategy takeover (default off)
+        # K-line signal (streak reversal strategy is the primary strategy per spec).
+        # Legacy outcome-based streak_strategy takeover is disabled when K-line streak is enabled,
+        # to prevent conflicting directions.
         streak_cfg = dict(self._streak_cfg or self._default_streak_cfg())
-        streak_enabled = bool(streak_cfg.get("enabled"))
-        sig: KlineSignal | None = None
+        legacy_outcome_streak_enabled = bool(streak_cfg.get("enabled")) and not bool(cfg.streak_enabled)
+        sig: KlineSignal | None = self._last_kline_signal if self._kline_market_id == market.market_id else None
         need_price_cap = cfg.entry_signal_mode != "PATTERN_ONLY"
         tick = _tick_size(market.decimal_precision)
 
-        if streak_enabled:
+        if legacy_outcome_streak_enabled:
             try:
                 from streak_strategy import decide_streak_action, discount_entry_price
                 st = self._streak_state or {}
@@ -1836,17 +1871,31 @@ class TradingEngine:
             need_price_cap = False  # streak module owns pricing/discount cap
             self._last_reason = f"连向策略接管：streak={st.get('streak')} rule={decision.get('rule')} -> {outcome}，ask={ask.price:.3f} limit={float(limit):.3f} discount_ticks={discount_ticks}"
         else:
-            # K 线信号（PRICE_ONLY 且未启用布林过滤时，不需要 K 线）
-            need_kline = cfg.entry_signal_mode != "PRICE_ONLY" or cfg.effective_boll_filter
+            # K-line signal gate: streak reversal strategy requires K-line signal.
+            need_kline = bool(cfg.streak_enabled) or cfg.entry_signal_mode != "PRICE_ONLY" or cfg.effective_boll_filter
             if need_kline:
                 if self._last_kline_signal is None or self._kline_market_id != market.market_id:
                     sig = await self._refresh_kline_signal(market, cfg, now)
                 else:
                     sig = self._last_kline_signal
-                if not sig.ok and not (sig.allow_up or sig.allow_down):
-                    self._last_skip_reason = sig.reason.value
-                    self._last_reason = f"K 线方向不可用（{sig.reason.value}）：{sig.detail or '请等待下一轮候选入场'}"
+                if sig is None or (not sig.ok and not (sig.allow_up or sig.allow_down)):
+                    reason = sig.reason.value if sig is not None else SkipReason.SKIP_KLINE_UNAVAILABLE.value
+                    detail = sig.detail if sig is not None else "K线信号缺失"
+                    self._last_skip_reason = reason
+                    self._last_reason = f"K线信号不可用：{reason}：{detail or '等待下一根已收盘K线'}"
                     return
+                # Extra guard: when streak strategy is enabled, require explicit target outcome.
+                if cfg.streak_enabled:
+                    target = getattr(sig, 'target_outcome', None)
+                    if target not in ('YES', 'NO'):
+                        self._last_skip_reason = sig.reason.value if sig.reason != SkipReason.NONE else SkipReason.SKIP_PATTERN_MISMATCH.value
+                        self._last_reason = f"连阳连阴策略无交易信号：{sig.detail or sig.reason.value} (streak={getattr(sig,'streak_direction',None)} count={getattr(sig,'streak_count',0)})"
+                        return
+                    # same-candle dedupe check early (also checked before submit)
+                    if self._streak_signal_already_used(market, sig):
+                        self._last_skip_reason = SkipReason.SKIP_DUPLICATE_CYCLE.value
+                        self._last_reason = "同一根已收盘K线信号已处理，等待新K线"
+                        return
 
             need_price_cap = cfg.entry_signal_mode != "PATTERN_ONLY"
             candidates: list[tuple[float, str, Any, float]] = []
@@ -1894,6 +1943,16 @@ class TradingEngine:
                     self._last_skip_reason = SkipReason.SKIP_DEPTH.value
                     self._last_reason = "盘口暂无有效卖价，等待下一次询价"
                 return
+
+            # Enforce streak direction (spec): UP streak -> NO only, DOWN streak -> YES only.
+            if cfg.streak_enabled and sig is not None:
+                target = getattr(sig, 'target_outcome', None)
+                if target in ('YES', 'NO'):
+                    candidates = [c for c in candidates if c[1] == target]
+                    if not candidates:
+                        self._last_skip_reason = SkipReason.SKIP_PRICE_LIMIT.value
+                        self._last_reason = f"连阳连阴策略目标 {target} 当前不可入场（价格/深度/信号限制）"
+                        return
 
             candidates.sort(key=lambda item: (item[0], 0 if item[1] == "YES" else 1))
             ask_price, outcome, ask, notional = candidates[0]
@@ -1964,6 +2023,14 @@ class TradingEngine:
             self._throttle_log(f"reject_cooldown:{market.market_id}:{outcome}", "warning", "order", self._last_reason, now, interval=60.0)
             return
 
+        # Prevent duplicate signal/order for the same closed K-line candle.
+        if cfg.streak_enabled:
+            sig_now = self._last_kline_signal if self._kline_market_id == market.market_id else None
+            if self._streak_signal_already_used(market, sig_now):
+                self._last_skip_reason = SkipReason.SKIP_DUPLICATE_CYCLE.value
+                self._last_reason = "同一根已收盘K线信号已处理，等待新K线"
+                return
+
         try:
             request = self.signer.build_limit_order(
                 market=market,
@@ -1986,6 +2053,7 @@ class TradingEngine:
         try:
             result = await self.broker.submit(request, market, book, now)
         except Exception as exc:
+            # Submit failed before we know order was accepted - do NOT consume the candle signal.
             self._throttle_log(
                 "entry_submit_error",
                 "error",
@@ -1997,6 +2065,10 @@ class TradingEngine:
             return
 
         if result.accepted:
+            # Mark this closed K-line candle as consumed to prevent duplicate signals/orders.
+            if cfg.streak_enabled:
+                sig_now = self._last_kline_signal if self._kline_market_id == market.market_id else None
+                self._mark_streak_signal_used(market, sig_now)
             self._clear_auto_reject(market.market_id, outcome)
             self._last_skip_reason = SkipReason.NONE.value
             price_text = (

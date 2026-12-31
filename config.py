@@ -192,15 +192,15 @@ class StrategyConfig(BaseModel):
     max_daily_loss_usdt: float = Field(default=20.0, ge=0.1, le=10_000_000.0, description="日内最大亏损熔断（USDT）")
 
     # 离场策略：保留分批/全平模式；SETTLEMENT 模式到期结算、不预挂止盈止损卖单
-    exit_mode: ExitMode = Field(default="SPLIT", description="止盈模式：SPLIT 分批 / FULL 全平")
+    exit_mode: ExitMode = Field(default="FULL", description="止盈模式：FULL 全仓止盈")
     exit_policy: ExitPolicy = Field(default="AUTO_TP_SL", description="离场策略：AUTO_TP_SL 自动止盈止损 / SETTLEMENT 到期结算")
 
     # K 线信号条件
-    entry_signal_mode: EntrySignalMode = Field(default="PRICE_ONLY", description="入场信号模式：PRICE_ONLY / HYBRID_AND / PATTERN_ONLY")
+    entry_signal_mode: EntrySignalMode = Field(default="PRICE_ONLY", description="入场信号模式（连阳连阴策略由 streak_enabled 控制）")
     pattern_up_enabled: bool = Field(default=True, description="启用五连形态做多/买涨（阳阳阴阳阴）")
     pattern_down_enabled: bool = Field(default=True, description="启用五连形态做空/买跌（阴阴阳阴阳）")
-    streak_enabled: bool = Field(default=False, description="启用连阳/连阴信号")
-    streak_len: int = Field(default=3, ge=2, le=50, description="连阳/连阴根数")
+    streak_enabled: bool = Field(default=True, description="启用连阳/连阴反向交易信号（K线）")
+    streak_len: int = Field(default=1, ge=1, le=50, description="连阳/连阴最小根数（1表示1根即触发）")
     boll_enabled: bool = Field(default=False, description="启用布林带过滤")
     boll_mode: BollMode = Field(default="OFF", description="布林模式：OFF / MID_FILTER（中轨方向过滤）")
     boll_period: int = Field(default=20, ge=5, le=300, description="布林带周期（当前 timeframe K 线根数）")

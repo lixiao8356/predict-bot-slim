@@ -34,6 +34,8 @@ async def test_auto_entry_reject_cooldown_and_backoff(tmp_path, clock):
             "money_management_mode": "FLAT",
             "base_order_usdt": 5.0,
             "order_usdt": 5.0,
+            # Keep legacy outcome-streak path for this cooldown test (kline streak is tested separately).
+            "streak_enabled": False,
         },
     )
     # force an entry decision by making streak takeover deterministic

@@ -33,8 +33,12 @@ async def _mk(
 ):
     settings = make_settings(tmp_path, poll_interval=0.05, **(settings_options or {}))
     core = build_core(settings, clock)
+    # Most legacy engine tests exercise price/TP/SL mechanics; disable kline streak by default
+    # so they don't depend on external kline data. Streak-specific tests set it explicitly.
+    base_cfg: dict[str, Any] = {"streak_enabled": False}
     if config:
-        await core.config_manager.update(config)
+        base_cfg.update(config)
+    await core.config_manager.update(base_cfg)
     market = market or make_market("M-1", start_ts=clock.value, end_ts=clock.value + 300.0)
     book = book or make_book(market, bid=0.26, ask=0.30, ts=clock.value)
     stub = StubDiscovery(market, book)

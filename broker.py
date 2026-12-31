@@ -297,67 +297,208 @@ class LiveBroker:
                     now_ts=now_ts,
                 )
                 tick.messages.append(("info", f"在途订单已对账：{order.local_order_id[:10]} -> {status}"))
+            # Extract actual filled quantity/price from exchange payload when available.
+            filled_qty_raw = (
+                data.get("filledQty") or data.get("filled_qty") or data.get("filledSize") or
+                data.get("filled_size") or data.get("matchedQty") or data.get("matched_qty") or
+                order_obj.get("filledQty") or order_obj.get("filled_qty") or order_obj.get("matchedQty")
+            )
+            avg_price_raw = (
+                data.get("avgFillPrice") or data.get("avg_fill_price") or data.get("avgPrice") or
+                data.get("avg_price") or order_obj.get("avgFillPrice") or order_obj.get("avg_fill_price")
+            )
+            try:
+                ex_filled_qty = float(filled_qty_raw) if filled_qty_raw is not None and str(filled_qty_raw) != "" else None
+            except Exception:
+                ex_filled_qty = None
+            try:
+                ex_avg_price = float(avg_price_raw) if avg_price_raw is not None and str(avg_price_raw) != "" else None
+            except Exception:
+                ex_avg_price = None
+
+            already = float(getattr(order, "filled_qty", 0.0) or 0.0)
+
+            def _delta_price(cum_qty: float, cum_avg: float | None) -> float:
+                if cum_avg is not None and cum_avg > 0 and cum_qty > already:
+                    prev_avg = float(getattr(order, "avg_fill_price", 0.0) or 0.0)
+                    prev_notional = prev_avg * already
+                    total_notional = cum_avg * cum_qty
+                    delta_notional = total_notional - prev_notional
+                    dqty = cum_qty - already
+                    if dqty > 0 and delta_notional > 0:
+                        return delta_notional / dqty
+                if cum_avg is not None and cum_avg > 0:
+                    return float(cum_avg)
+                return float(order.price)
+
             if status == "FILLED":
-                tick.fills.append(
-                    FillEvent(order.local_order_id, fill_price=float(order.price), fill_qty=float(order.qty), reason="live_filled")
-                )
+                qty = ex_filled_qty if (ex_filled_qty is not None and ex_filled_qty > 0) else float(order.qty)
+                if ex_filled_qty is not None and ex_filled_qty + 1e-9 < float(order.qty):
+                    tick.messages.append(("warning", f"order {order.local_order_id[:10]} FILLED but qty {ex_filled_qty}/{order.qty} inconsistent; pending reconcile"))
+                    continue
+                if ex_avg_price is None or ex_avg_price <= 0:
+                    if ex_filled_qty is not None and ex_filled_qty > already + 1e-9:
+                        tick.messages.append(("warning", f"order {order.local_order_id[:10]} missing avg price; pending reconcile"))
+                        continue
+                    price = float(order.price)
+                else:
+                    price = _delta_price(qty, ex_avg_price)
+                delta = max(0.0, qty - already)
+                if delta > 1e-9:
+                    try:
+                        self.store.apply_fill(order.local_order_id, price, delta, now_ts, cumulative_filled_qty=qty, cumulative_avg_price=ex_avg_price)
+                    except Exception as exc:
+                        tick.messages.append(("warning", f"fill reconcile failed {order.local_order_id[:10]}: {type(exc).__name__}"))
+                        continue
+                else:
+                    if order.status != "FILLED":
+                        try:
+                            self.store.apply_fill(order.local_order_id, float(order.price), float(order.qty), now_ts, cumulative_filled_qty=float(order.qty), cumulative_avg_price=ex_avg_price)
+                        except Exception:
+                            pass
+            elif status in ("PARTIALLY_FILLED", "PARTIAL", "PARTIALLYFILLED"):
+                if ex_filled_qty is not None and ex_filled_qty > already + 1e-9:
+                    if ex_avg_price is None or ex_avg_price <= 0:
+                        tick.messages.append(("warning", f"order {order.local_order_id[:10]} partial fill missing avg price; pending reconcile"))
+                        continue
+                    price = _delta_price(ex_filled_qty, ex_avg_price)
+                    try:
+                        self.store.apply_fill(order.local_order_id, price, max(0.0, ex_filled_qty - already), now_ts, cumulative_filled_qty=ex_filled_qty, cumulative_avg_price=ex_avg_price)
+                    except Exception as exc:
+                        tick.messages.append(("warning", f"partial fill reconcile failed {order.local_order_id[:10]}: {type(exc).__name__}"))
+                        continue
             elif status in ("CANCELLED", "EXPIRED", "INVALIDATED"):
+                if ex_filled_qty is not None and ex_filled_qty > already + 1e-9:
+                    if ex_avg_price is None or ex_avg_price <= 0:
+                        tick.messages.append(("warning", f"order {order.local_order_id[:10]} terminal status but missing avg price; pending reconcile"))
+                        continue
+                    price = _delta_price(ex_filled_qty, ex_avg_price)
+                    try:
+                        self.store.apply_fill(order.local_order_id, price, max(0.0, ex_filled_qty - already), now_ts, cumulative_filled_qty=ex_filled_qty, cumulative_avg_price=ex_avg_price)
+                    except Exception as exc:
+                        tick.messages.append(("warning", f"cancel-fill reconcile failed {order.local_order_id[:10]}: {type(exc).__name__}"))
+                        continue
                 new_status = "CANCELLED" if status == "INVALIDATED" else status
-                if order.status in ("OPEN", "PENDING"):
-                    self.store.update_order_status(order.local_order_id, new_status, now_ts, reason=f"exchange:{status}")
-                    tick.messages.append(("info", f"交易所订单 {order.local_order_id[:10]} 状态变为 {status}"))
+                refreshed = self.store.get_order(order.local_order_id)
+                if refreshed is not None and refreshed.status == "FILLED":
+                    continue
+                if refreshed is not None and refreshed.status in ("OPEN", "PENDING", "PARTIALLY_FILLED"):
+                    if float(refreshed.filled_qty or 0.0) > 1e-9 and new_status == "CANCELLED":
+                        self.store.update_order_status(order.local_order_id, "CANCELLED_PARTIAL", now_ts, reason=f"exchange:{status}")
+                    else:
+                        self.store.update_order_status(order.local_order_id, new_status, now_ts, reason=f"exchange:{status}")
+                    tick.messages.append(("info", f"order {order.local_order_id[:10]} -> {status}"))
         return tick
 
     async def cancel_order(self, local_order_id: str, reason: str, now_ts: float) -> bool:
         order = self.store.get_order(local_order_id)
         if order is None:
             return False
-        # 处理 PARTIALLY_FILLED 状态：部分成交后撤单，保留已成交数量，进入 CANCELLED_PARTIAL 终态
-        if order.status == "PARTIALLY_FILLED":
-            # 更新为 CANCELLED_PARTIAL 以明确表达“部分成交后已撤销”
-            return self.store.update_order_status(local_order_id, "CANCELLED_PARTIAL", now_ts, reason=reason)
-        # 处理 CANCELLED_PARTIAL 状态：已是终态，再次撤单视为无操作但返回 True
-        if order.status == "CANCELLED_PARTIAL":
-            # 已经是部分成交后撤销的终态，不再修改状态但确认已处理
-            return True
-        # 处理 OPEN 和 PENDING 状态的常规撤单（保留原有逻辑）
-        if order.status not in ("OPEN", "PENDING"):
+        if order.status in ("FILLED", "CANCELLED", "REJECTED", "EXPIRED", "INVALIDATED"):
+            return order.status in ("CANCELLED", "EXPIRED", "INVALIDATED", "FILLED")
+        if order.status not in ("OPEN", "PENDING", "PARTIALLY_FILLED", "CANCELLED_PARTIAL"):
             return False
-        # 无论是否有交易所凭证，首先查询交易所真实状态以验证
+
+        def _extract_fill_info(data: dict[str, Any]) -> tuple[float | None, float | None, str]:
+            obj = data.get("order") if isinstance(data.get("order"), dict) else {}
+            filled_qty_raw = (
+                data.get("filledQty") or data.get("filled_qty") or data.get("filledSize") or data.get("filled_size")
+                or data.get("matchedQty") or data.get("matched_qty")
+                or obj.get("filledQty") or obj.get("filled_qty") or obj.get("matchedQty")
+            )
+            avg_price_raw = (
+                data.get("avgFillPrice") or data.get("avg_fill_price") or data.get("avgPrice") or data.get("avg_price")
+                or obj.get("avgFillPrice") or obj.get("avg_fill_price")
+            )
+            try:
+                fq = float(filled_qty_raw) if filled_qty_raw is not None and str(filled_qty_raw) != "" else None
+            except Exception:
+                fq = None
+            try:
+                ap = float(avg_price_raw) if avg_price_raw is not None and str(avg_price_raw) != "" else None
+            except Exception:
+                ap = None
+            status = str(data.get("status") or obj.get("status") or "").upper()
+            return fq, ap, status
+
+        async def _query_final() -> dict[str, Any] | None:
+            resp = await self.client.get_order(order.protocol, order.exchange_order_hash)
+            data = resp.get("data") if isinstance(resp.get("data"), dict) else resp
+            return data if isinstance(data, dict) else {}
+
+        def _reconcile(data: dict[str, Any]) -> tuple[bool, str]:
+            nonlocal order
+            order = self.store.get_order(local_order_id) or order
+            fq, ap, status = _extract_fill_info(data)
+            already = float(getattr(order, "filled_qty", 0.0) or 0.0)
+            full_qty = float(getattr(order, "qty", 0.0) or 0.0)
+
+            if status == "FILLED" and (fq is None or fq + 1e-9 < full_qty):
+                self._log_observability("order_fill_inconsistent", f"order={local_order_id[:10]} status=FILLED qty={fq}/{full_qty}", now_ts)
+                return False, "FILLED_INCONSISTENT"
+            if fq is not None:
+                if fq < -1e-9 or fq > full_qty + 1e-6:
+                    self._log_observability("order_fill_inconsistent", f"order={local_order_id[:10]} bad_qty={fq}/{full_qty}", now_ts)
+                    return False, "QTY_INVALID"
+                if fq > already + 1e-9:
+                    if ap is None or ap <= 0 or ap >= 1:
+                        self._log_observability("order_fill_price_missing", f"order={local_order_id[:10]} qty={fq} avg={ap}", now_ts)
+                        return False, "PRICE_MISSING"
+                    try:
+                        self.store.apply_fill(local_order_id, ap, max(0.0, fq - already), now_ts, cumulative_filled_qty=fq, cumulative_avg_price=ap)
+                    except Exception as exc:
+                        self._log_observability("order_fill_reconcile_failed", f"order={local_order_id[:10]} err={type(exc).__name__}:{exc}", now_ts)
+                        return False, "APPLY_FAILED"
+                    order = self.store.get_order(local_order_id) or order
+
+            refreshed = self.store.get_order(local_order_id) or order
+            if status == "FILLED":
+                if refreshed.status != "FILLED":
+                    if fq is not None and abs(fq - full_qty) <= 1e-6 and ap is not None and 0 < ap < 1:
+                        try:
+                            self.store.apply_fill(local_order_id, ap, max(0.0, fq - float(refreshed.filled_qty or 0.0)), now_ts, cumulative_filled_qty=fq, cumulative_avg_price=ap)
+                            refreshed = self.store.get_order(local_order_id) or refreshed
+                        except Exception:
+                            return False, "FINALIZE_FAILED"
+                if (self.store.get_order(local_order_id) or refreshed).status != "FILLED":
+                    return False, "FILLED_NOT_RECORDED"
+                return True, "FILLED"
+
+            if status in ("CANCELLED", "EXPIRED", "INVALIDATED"):
+                ref = self.store.get_order(local_order_id) or refreshed
+                if float(ref.filled_qty or 0.0) > 1e-9 and ref.status != "FILLED":
+                    self.store.update_order_status(local_order_id, "CANCELLED_PARTIAL", now_ts, reason=reason)
+                    return True, "CANCELLED_PARTIAL"
+                final = "CANCELLED" if status == "INVALIDATED" else status
+                self.store.update_order_status(local_order_id, final, now_ts, reason=reason)
+                return True, final
+
+            if status in ("OPEN", "PENDING", "PARTIALLY_FILLED"):
+                if status == "PARTIALLY_FILLED":
+                    self.store.update_order_status(local_order_id, "PARTIALLY_FILLED", now_ts, reason=reason)
+                return False, status
+            return False, status or "UNKNOWN"
+
         if order.exchange_order_hash:
             try:
-                resp = await self.client.get_order(order.protocol, order.exchange_order_hash)
-                data = resp.get("data") if isinstance(resp.get("data"), dict) else resp
-                status = str(data.get("status") or "").upper()
-                # 如果交易所仍显示为 OPEN 或 PENDING，则发起撤单；否则已处于 terminal 状态，直接标记
-                if status in ("OPEN", "PENDING"):
-                    pass  # 下面继续发起撤单
-                else:
-                    # 交易所已不显示该订单（CANCELLED, FILLED, EXPIRED 等），直接同步本地状态即可
-                    return self.store.update_order_status(local_order_id, status.lower() if status else "CANCELLED", now_ts, reason=reason)
+                pre = await _query_final()
+                if pre is None:
+                    return False
+                ok, pre_status = _reconcile(pre)
+                if pre_status == "FILLED" or pre_status in ("CANCELLED", "EXPIRED", "CANCELLED_PARTIAL"):
+                    return True
+                if pre_status in ("FILLED_INCONSISTENT", "QTY_INVALID", "PRICE_MISSING", "APPLY_FAILED", "FINALIZE_FAILED", "FILLED_NOT_RECORDED", "UNKNOWN", ""):
+                    return False
             except PredictAPIError as exc:
                 if exc.status == 404:
-                    # 交易所未找到该订单：不应直接认定为已撤单，可能已过期/被其他系统清理
-                    # 保留本地 PENDING 状态，由对账流程决定是否重新撤单或标记
-                    # 写入可观测性日志（/api/status 之外的本地日志）
-                    self._log_observability(
-                        "order_404_not_found",
-                        f"order={order.local_order_id[:10]}, exchange_hash={order.exchange_order_hash[:16] if order.exchange_order_hash else 'none'}",
-                        now_ts,
-                    )
-                    logger.info("交易所未找到订单 %s（404），保留本地 PENDING 等待对账", local_order_id[:10])
+                    self._log_observability("order_404_not_found", f"order={local_order_id[:10]}", now_ts)
                     return False
-                raise
-            except Exception as exc:
-                # 写入可观测性日志：查询网络异常
-                self._log_observability(
-                    "order_query_exception",
-                    f"order={order.local_order_id[:10]}, error={type(exc).__name__}: {exc}",
-                    now_ts,
-                )
-                logger.warning("查单失败 %s，保留 PENDING 等待重试：%s", local_order_id[:10], type(exc).__name__)
+                self._log_observability("order_query_error", f"order={local_order_id[:10]} err={exc.status}:{exc.code}", now_ts)
                 return False
-        # 执行交易所撤单
+            except Exception as exc:
+                self._log_observability("order_query_exception", f"order={local_order_id[:10]} err={type(exc).__name__}:{exc}", now_ts)
+                return False
+
         try:
             result = await self.client.cancel_orders(
                 order.protocol,  # type: ignore[arg-type]
@@ -365,63 +506,54 @@ class LiveBroker:
                 hashes=[order.exchange_order_hash] if not order.exchange_order_id and order.exchange_order_hash else [],
             )
         except Exception as exc:
-            # 写入可观测性日志：撤单网络异常
-            self._log_observability(
-                "order_cancel_network_error",
-                f"order={order.local_order_id[:10]}, error={type(exc).__name__}: {exc}",
-                now_ts,
-            )
-            logger.warning("撤单失败 %s：%s", local_order_id[:10], type(exc).__name__)
+            self._log_observability("order_cancel_network_error", f"order={local_order_id[:10]} err={type(exc).__name__}:{exc}", now_ts)
             return False
-        if result["removed"] or result["noop"]:
-            # 交易所确认撤单后，同步本地状态
-            # 写入可观测性日志：撤单成功
-            self._log_observability(
-                "order_cancel_success",
-                f"order={order.local_order_id[:10]}, result_removed={result.get('removed', [])}, result_noop={result.get('noop', [])}",
-                now_ts,
-            )
+
+        if not (result.get("removed") or result.get("noop")):
+            self._log_observability("order_cancel_not_confirmed", f"order={local_order_id[:10]} result={result}", now_ts)
+            return False
+
+        if not order.exchange_order_hash:
+            ref = self.store.get_order(local_order_id)
+            if ref and float(ref.filled_qty or 0.0) > 0 and ref.status != "FILLED":
+                return False
             return self.store.update_order_status(local_order_id, "CANCELLED", now_ts, reason=reason)
-        # 部分撤单或无操作：若本地是 PENDING 且交易所仍有记录，保留 PENDING 状态
-        # 写入可观测性日志：撤单部分/无操作
-        self._log_observability(
-            "order_cancel_partial",
-            f"order={order.local_order_id[:10]}, status={order.status}, pending={order.status == 'PENDING'}",
-            now_ts,
-        )
-        if order.status == "PENDING":
+
+        try:
+            final = await _query_final()
+            if final is None:
+                return False
+            ok, final_status = _reconcile(final)
+            if ok:
+                return True
+            self._log_observability("order_cancel_postcheck_unresolved", f"order={local_order_id[:10]} status={final_status}", now_ts)
             return False
-        return self.store.update_order_status(local_order_id, "CANCELLED", now_ts, reason=reason)
+        except Exception as exc:
+            self._log_observability("order_cancel_postcheck_failed", f"order={local_order_id[:10]} err={type(exc).__name__}:{exc}", now_ts)
+            return False
 
     async def cancel_all_open(self, reason: str, now_ts: float, market_id: str | None = None) -> CancelReport:
-        """实盘：先调用官方撤单接口清空钱包挂单，再同步本地订单状态。"""
+        """Bulk cancel then per-order final reconciliation (never trust bulk result alone)."""
         report = CancelReport()
-        remote = await self.client.cancel_all_open(protocols=("LEGACY", "PREDICT"))
-        report.remote_removed = len(remote.get("removed") or [])
-        report.remote_noop = len(remote.get("noop") or [])
-        report.remote_rejected = len(remote.get("rejected") or []) + len(remote.get("pending") or [])
-        unresolved = {str(x).lower() for x in (remote.get("rejected") or []) + (remote.get("pending") or [])}
+        try:
+            remote = await self.client.cancel_all_open(protocols=("LEGACY", "PREDICT"))
+            report.remote_removed = len(remote.get("removed") or [])
+            report.remote_noop = len(remote.get("noop") or [])
+            report.remote_rejected = len(remote.get("rejected") or []) + len(remote.get("pending") or [])
+        except Exception as exc:
+            self._log_observability("order_cancel_all_remote_failed", f"err={type(exc).__name__}:{exc}", now_ts)
+
         local_open = self.store.list_open_orders(market_id)
         for order in local_open:
-            identifiers = {str(order.exchange_order_id).lower(), str(order.exchange_order_hash).lower()}
-            if identifiers & unresolved:
-                report.failed.append(order.local_order_id)
-                continue
-            if order.status == "PARTIALLY_FILLED":
-                # 部分成交后撤单 -> CANCELLED_PARTIAL
-                if self.store.update_order_status(order.local_order_id, "CANCELLED_PARTIAL", now_ts, reason=reason):
-                    report.cancelled.append(order.local_order_id)
-                else:
-                    report.failed.append(order.local_order_id)
-            elif order.status == "CANCELLED_PARTIAL":
-                # 已经是部分成交后撤销的终态，计为已撤销
+            ok = await self.cancel_order(order.local_order_id, reason, now_ts)
+            refreshed = self.store.get_order(order.local_order_id)
+            if ok:
                 report.cancelled.append(order.local_order_id)
-            elif order.status in ("OPEN", "PENDING"):
-                if self.store.update_order_status(order.local_order_id, "CANCELLED", now_ts, reason=reason):
+            else:
+                if refreshed is not None and refreshed.status in ("OPEN", "PENDING", "PARTIALLY_FILLED"):
+                    report.failed.append(order.local_order_id)
+                elif refreshed is not None and refreshed.status in ("CANCELLED", "CANCELLED_PARTIAL", "EXPIRED", "FILLED"):
                     report.cancelled.append(order.local_order_id)
                 else:
                     report.failed.append(order.local_order_id)
-            else:
-                # 其他状态（如已成交），不再撤销
-                pass
         return report

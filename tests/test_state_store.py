@@ -105,92 +105,84 @@ def test_stop_loss_full_close_and_partial_stop_rejected(store):
     entry = _open_order(store, now, market_id=m, side="BUY", outcome="NO", purpose="ENTRY", price=0.27, qty=18.51)
     store.apply_fill(entry.local_order_id, 0.27, 18.51, now)
 
-    # 部分止损不被允许，事务回滚，订单仍为 OPEN
+    # Partial STOP fill is allowed (incremental fill accounting). Remaining position must stay open.
     partial = _open_order(store, now + 1, market_id=m, side="SELL", outcome="NO", purpose="STOP", price=0.15, qty=5.0)
-    with pytest.raises(StateStoreError, match="全平"):
-        store.apply_fill(partial.local_order_id, 0.15, 5.0, now + 1)
-    assert store.get_order(partial.local_order_id).status == "OPEN"
+    fill_partial = store.apply_fill(partial.local_order_id, 0.15, 5.0, now + 1)
+    assert fill_partial.order.status == "FILLED"  # this sell order itself fully filled (5.0/5.0)
     pos = store.get_position(m)
-    assert pos.state == "OPEN" and math.isclose(pos.remaining_qty, 18.51)
-    assert store.get_daily_stats(now + 1).trades == 1
-    store.update_order_status(partial.local_order_id, "CANCELLED", now + 2)
+    assert pos.state == "OPEN" and math.isclose(pos.remaining_qty, 13.51)
+    assert store.get_daily_stats(now + 1).trades == 2
+    # Cancel remaining unfilled part is not applicable here; position remains with remaining qty.
 
-    stop = _open_order(store, now + 3, market_id=m, side="SELL", outcome="NO", purpose="STOP", price=0.15, qty=18.51)
-    fill = store.apply_fill(stop.local_order_id, 0.15, 18.51, now + 3)
+    stop = _open_order(store, now + 3, market_id=m, side="SELL", outcome="NO", purpose="STOP", price=0.15, qty=13.51)
+    fill = store.apply_fill(stop.local_order_id, 0.15, 13.51, now + 3)
     assert fill.state_after == "FLAT"
-    assert math.isclose(fill.realized_delta, -2.2212, abs_tol=1e-9)
-    assert math.isclose(fill.position.realized_pnl, -2.2212)
+    assert math.isclose(fill.realized_delta, -1.6212, abs_tol=1e-9)
+    assert math.isclose(fill.position.realized_pnl, -2.2212, abs_tol=1e-9)
     assert fill.position.remaining_qty == 0.0
-    assert fill.daily.trades == 2
-
+    assert fill.daily.trades == 3
 
 def test_duplicate_and_invalid_fills_are_rejected_atomically(store):
     m = "market-dup"
     now = DAY0 + 10
     buy1 = _open_order(store, now, market_id=m, side="BUY", purpose="ENTRY", qty=10.0)
-    # 非整单成交
-    with pytest.raises(StateStoreError, match="整单"):
-        store.apply_fill(buy1.local_order_id, 0.27, 5.0, now)
-    assert store.get_order(buy1.local_order_id).status == "OPEN"
-    assert store.get_daily_stats(now).trades == 0
+    # Partial fill is supported and increments position.
+    store.apply_fill(buy1.local_order_id, 0.27, 5.0, now)
+    o = store.get_order(buy1.local_order_id)
+    assert o.status == "PARTIALLY_FILLED" and math.isclose(o.filled_qty, 5.0)
+    assert store.get_daily_stats(now).trades == 1
 
-    # 价格越界
+    # Price out of range
     for bad_price in (0.0, 1.0, -0.1, 1.2):
-        with pytest.raises(StateStoreError, match="成交价"):
-            store.apply_fill(buy1.local_order_id, bad_price, 10.0, now)
+        with pytest.raises(StateStoreError):
+            store.apply_fill(buy1.local_order_id, bad_price, 1.0, now)
 
-    store.apply_fill(buy1.local_order_id, 0.27, 10.0, now)
+    # Duplicate cumulative report is idempotent (no double count).
+    store.apply_fill(buy1.local_order_id, 0.27, 0.0, now + 1, cumulative_filled_qty=5.0, cumulative_avg_price=0.27)
+    o2 = store.get_order(buy1.local_order_id)
+    assert math.isclose(o2.filled_qty, 5.0)
     assert store.get_daily_stats(now).trades == 1
 
-    # 同一订单重复记账
-    with pytest.raises(StateStoreError, match="已成交"):
-        store.apply_fill(buy1.local_order_id, 0.27, 10.0, now + 1)
-    assert store.get_daily_stats(now).trades == 1
+    # Complete fill.
+    store.apply_fill(buy1.local_order_id, 0.27, 5.0, now + 2)
+    assert store.get_order(buy1.local_order_id).status == "FILLED"
+    assert store.get_daily_stats(now).trades == 2
 
-    # 已持仓时第二笔 BUY 记账被拒，订单保持 OPEN，不重复开仓
-    buy2 = _open_order(store, now + 2, market_id=m, side="BUY", purpose="ENTRY", qty=10.0)
-    with pytest.raises(StateStoreError, match="已有持仓"):
-        store.apply_fill(buy2.local_order_id, 0.25, 10.0, now + 2)
-    assert store.get_order(buy2.local_order_id).status == "OPEN"
+    # Re-applying after FILLED is a no-op.
+    r = store.apply_fill(buy1.local_order_id, 0.27, 5.0, now + 3)
+    assert math.isclose(r.order.filled_qty, 10.0)
+    assert store.get_daily_stats(now).trades == 2
+
+    # Existing position: another BUY is rejected (no duplicate/reset position).
+    buy2 = _open_order(store, now + 4, market_id=m, side="BUY", purpose="ENTRY", qty=10.0)
+    with pytest.raises(StateStoreError):
+        store.apply_fill(buy2.local_order_id, 0.25, 10.0, now + 4)
     pos = store.get_position(m)
     assert pos.state == "OPEN" and math.isclose(pos.remaining_qty, 10.0)
-    assert store.get_daily_stats(now).trades == 1
 
-    # 成交数量与订单 qty 不一致
-    with pytest.raises(StateStoreError, match="整单"):
-        store.apply_fill(buy2.local_order_id, 0.25, 9.99, now + 3)
+    # Cancelled order cannot be filled.
+    store.update_order_status(buy2.local_order_id, "CANCELLED", now + 5)
+    with pytest.raises(StateStoreError):
+        store.apply_fill(buy2.local_order_id, 0.25, 10.0, now + 5)
 
-    # 已取消订单不允许记账
-    store.update_order_status(buy2.local_order_id, "CANCELLED", now + 4)
-    with pytest.raises(StateStoreError, match="不允许成交"):
-        store.apply_fill(buy2.local_order_id, 0.25, 10.0, now + 4)
+    # Oversell rejected.
+    oversell = _open_order(store, now + 6, market_id=m, side="SELL", outcome="YES", purpose="STOP", qty=11.0)
+    with pytest.raises(StateStoreError):
+        store.apply_fill(oversell.local_order_id, 0.20, 11.0, now + 6)
 
-    # 卖出超过剩余份数、方向不一致、无持仓均被拒绝
-    oversell = _open_order(store, now + 5, market_id=m, side="SELL", outcome="YES", purpose="STOP", qty=11.0)
-    with pytest.raises(StateStoreError, match="超过剩余持仓"):
-        store.apply_fill(oversell.local_order_id, 0.20, 11.0, now + 5)
-    wrong_outcome = _open_order(store, now + 6, market_id=m, side="SELL", outcome="NO", purpose="STOP", qty=10.0)
-    with pytest.raises(StateStoreError, match="方向"):
-        store.apply_fill(wrong_outcome.local_order_id, 0.20, 10.0, now + 6)
-    no_pos = _open_order(store, now + 7, market_id="other", side="SELL", outcome="YES", purpose="STOP", qty=10.0)
-    with pytest.raises(StateStoreError, match="无持仓"):
-        store.apply_fill(no_pos.local_order_id, 0.20, 10.0, now + 7)
-    unknown = _open_order(store, now + 8, market_id=m, side="SELL", outcome="YES", purpose="STOP", qty=10.0, local_order_id="missing-id")
-    with pytest.raises(StateStoreError, match="不存在"):
-        store.apply_fill("no-such-order", 0.2, 10.0, now + 8)
-    assert store.get_order(unknown.local_order_id).status == "OPEN"
+    # Wrong outcome rejected.
+    wrong_outcome = _open_order(store, now + 7, market_id=m, side="SELL", outcome="NO", purpose="STOP", qty=10.0)
+    with pytest.raises(StateStoreError):
+        store.apply_fill(wrong_outcome.local_order_id, 0.20, 10.0, now + 7)
 
-    # TP1 之后的剩余仓位 TP2 必须全平
-    tp1 = _open_order(store, now + 9, market_id=m, side="SELL", outcome="YES", purpose="TP1", price=0.45, qty=5.0)
-    r = store.apply_fill(tp1.local_order_id, 0.45, 5.0, now + 9)
-    assert r.position.state == "TP1_DONE" and math.isclose(r.position.remaining_qty, 5.0)
-    tp2_short = _open_order(store, now + 10, market_id=m, side="SELL", outcome="YES", purpose="TP2", price=0.60, qty=4.0)
-    with pytest.raises(StateStoreError, match="全平"):
-        store.apply_fill(tp2_short.local_order_id, 0.60, 4.0, now + 10)
-    assert store.get_position(m).state == "TP1_DONE"
-    assert math.isclose(store.get_position(m).remaining_qty, 5.0)
-    assert store.get_order(tp2_short.local_order_id).status == "OPEN"
+    # No position rejected.
+    no_pos = _open_order(store, now + 8, market_id="other", side="SELL", outcome="YES", purpose="STOP", qty=10.0)
+    with pytest.raises(StateStoreError):
+        store.apply_fill(no_pos.local_order_id, 0.20, 10.0, now + 8)
 
+    # Unknown order rejected.
+    with pytest.raises(StateStoreError):
+        store.apply_fill("no-such-order", 0.2, 10.0, now + 9)
 
 def test_breaker_latches_within_utc_day_and_resets_next_day(store):
     now = DAY0 + 100

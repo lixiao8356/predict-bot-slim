@@ -186,6 +186,19 @@ class KlineSignal:
     stale: bool = False
     candles_used: int = 0
 
+    # Streak reversal strategy (consecutive closed candles)
+    streak_direction: str | None = None   # "UP"=consecutive bullish, "DOWN"=consecutive bearish
+    streak_count: int = 0                  # actual consecutive count
+    target_outcome: str | None = None      # "NO" for UP streak, "YES" for DOWN streak
+    last_candle_close_ms: int | None = None
+    last_candle_open_ms: int | None = None
+
+    # Override state machine (spec): 3+ same-direction activates override until opposite candle
+    override_active: bool = False
+    override_mode: str | None = None       # "BUY_YES" / "BUY_NO" when active
+    override_streak_count: int = 0
+    anchor_close_ms: int | None = None
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "ok": self.ok,
@@ -207,6 +220,15 @@ class KlineSignal:
             "source": self.source,
             "stale": self.stale,
             "candles_used": self.candles_used,
+            "streak_direction": self.streak_direction,
+            "streak_count": self.streak_count,
+            "target_outcome": self.target_outcome,
+            "last_candle_close_ms": self.last_candle_close_ms,
+            "last_candle_open_ms": self.last_candle_open_ms,
+            "override_active": self.override_active,
+            "override_mode": self.override_mode,
+            "override_streak_count": self.override_streak_count,
+            "anchor_close_ms": self.anchor_close_ms,
         }
 
 
@@ -342,31 +364,169 @@ def detect_pattern(
     return False, SkipReason.SKIP_PATTERN_MISMATCH, "五连 K 线形态不匹配"
 
 
+def detect_streak_count(
+    candles: Iterable[Candle],
+    doji_policy: str = "SKIP",
+) -> tuple[str | None, int, SkipReason, str]:
+    """Count actual consecutive same-direction closed candles from latest backward.
+
+    Returns (direction, count, reason, detail).
+    direction is "UP" for consecutive bullish candles, "DOWN" for consecutive bearish.
+    count is the actual number of consecutive candles (>=1 when detected).
+    Doji handling:
+      - SKIP: a doji breaks the streak (count resets at doji boundary). If latest is doji -> no signal.
+      - CARRY: doji inherits previous non-doji direction.
+    """
+    seq = list(candles)
+    if not seq:
+        return None, 0, SkipReason.SKIP_KLINE_UNAVAILABLE, "no klines"
+    policy = str(doji_policy).upper()
+    dirs, _ = candle_directions(seq, policy)
+    if not dirs:
+        return None, 0, SkipReason.SKIP_KLINE_UNAVAILABLE, "no klines"
+    last = dirs[-1]
+    if last is None:
+        return None, 0, SkipReason.SKIP_DOJI, "latest candle is doji (SKIP)"
+    count = 0
+    for d in reversed(dirs):
+        if d is None:
+            break
+        if d == last:
+            count += 1
+        else:
+            break
+    if count <= 0:
+        return None, 0, SkipReason.SKIP_PATTERN_MISMATCH, "no consecutive streak"
+    direction = "UP" if last is True else "DOWN"
+    return direction, count, SkipReason.NONE, ""
+
+
+def evaluate_streak_override(
+    candles: Iterable[Candle],
+    doji_epsilon: float = 0.0,
+    override_threshold: int = 3,
+) -> dict[str, Any]:
+    """Override state machine over closed candles (oldest -> newest).
+
+    Rules:
+      - Doji (abs(close-open) <= epsilon) does NOT count and does NOT reset count/override.
+      - Bullish: close > open + epsilon. Bearish: close < open - epsilon.
+      - Normal: bullish -> BUY_NO, bearish -> BUY_YES.
+      - >=N consecutive bullish activates BUY_YES override until a bearish candle appears.
+      - >=N consecutive bearish activates BUY_NO override until a bullish candle appears.
+    """
+    seq = list(candles)
+    state = {
+        "ok": False,
+        "reason": SkipReason.SKIP_KLINE_UNAVAILABLE,
+        "detail": "no klines",
+        "streak_direction": None,
+        "streak_count": 0,
+        "target_outcome": None,
+        "override_active": False,
+        "override_mode": None,
+        "override_streak_count": 0,
+        "anchor_close_ms": None,
+        "last_non_doji_dir": None,
+    }
+    if not seq:
+        return state
+
+    streak_dir: str | None = None
+    streak_count = 0
+    override_active = False
+    override_mode: str | None = None
+    last_non_doji_dir: str | None = None
+    last_anchor: int | None = None
+    eps = float(doji_epsilon or 0.0)
+    thr = max(1, int(override_threshold or 3))
+
+    for c in seq:
+        o = float(c.open)
+        cl = float(c.close)
+        if cl > o + eps:
+            d = "UP"
+        elif cl < o - eps:
+            d = "DOWN"
+        else:
+            # doji: ignore (no count, no reset, no override change)
+            continue
+
+        last_non_doji_dir = d
+        last_anchor = int(c.close_time_ms)
+        if streak_dir is None:
+            streak_dir = d
+            streak_count = 1
+        elif d == streak_dir:
+            streak_count += 1
+        else:
+            # opposite direction: clears override (if any) and returns to normal with count=1
+            streak_dir = d
+            streak_count = 1
+            override_active = False
+            override_mode = None
+
+        # activate override when threshold reached
+        if streak_count >= thr:
+            if d == "UP":
+                override_active = True
+                override_mode = "BUY_YES"  # override: pause buy-down, buy up
+            elif d == "DOWN":
+                override_active = True
+                override_mode = "BUY_NO"   # override: pause buy-up, buy down
+
+    if last_non_doji_dir is None:
+        state.update({
+            "ok": False,
+            "reason": SkipReason.SKIP_DOJI,
+            "detail": "latest effective candle is doji (ignored)",
+            "anchor_close_ms": int(seq[-1].close_time_ms) if seq else None,
+        })
+        return state
+
+    # target outcome
+    if override_active and override_mode == "BUY_YES":
+        target = "YES"
+    elif override_active and override_mode == "BUY_NO":
+        target = "NO"
+    else:
+        # normal: bullish -> buy down (NO), bearish -> buy up (YES)
+        target = "NO" if last_non_doji_dir == "UP" else "YES"
+
+    state.update({
+        "ok": True,
+        "reason": SkipReason.NONE,
+        "detail": "",
+        "streak_direction": streak_dir,
+        "streak_count": streak_count,
+        "target_outcome": target,
+        "override_active": override_active,
+        "override_mode": override_mode,
+        "override_streak_count": streak_count if override_active else 0,
+        "anchor_close_ms": last_anchor,
+        "last_non_doji_dir": last_non_doji_dir,
+    })
+    return state
 def detect_streak(
     candles: Iterable[Candle],
     length: int,
     doji_policy: str = "SKIP",
 ) -> tuple[str | None, SkipReason, str]:
-    seq = list(candles)
-    need = max(2, int(length))
-    if len(seq) < need:
-        return None, SkipReason.SKIP_PATTERN_MISMATCH, f"K 线不足 {need} 根（当前 {len(seq)} 根）"
-    if str(doji_policy).upper() == "CARRY":
-        context = seq[-(need + 1):]
-        dirs, _ = candle_directions(context, doji_policy)
-        if len(context) == need + 1:
-            dirs = dirs[-need:]
-        if any(d is None for d in dirs):
-            return None, SkipReason.SKIP_DOJI, "连阳/连阴窗口内十字星无可用沿用方向"
-    else:
-        dirs, saw_skipped = candle_directions(seq[-need:], doji_policy)
-        if saw_skipped or any(d is None for d in dirs):
-            return None, SkipReason.SKIP_DOJI, "连阳/连阴窗口内出现十字星，doji_policy=SKIP"
-    if dirs and all(d is True for d in dirs):
-        return "UP", SkipReason.NONE, ""
-    if dirs and all(d is False for d in dirs):
-        return "DOWN", SkipReason.NONE, ""
-    return None, SkipReason.SKIP_PATTERN_MISMATCH, "未形成连续同向 K 线"
+    """Backward-compatible wrapper: checks whether the latest streak is at least length.
+
+    Note: per product spec the strategy uses actual consecutive count (1+). This wrapper
+    preserves old call sites while delegating to detect_streak_count().
+    """
+    need = max(1, int(length))
+    direction, count, reason, detail = detect_streak_count(candles, doji_policy=doji_policy)
+    if direction is None:
+        seq = list(candles)
+        if len(seq) < need and reason != SkipReason.SKIP_DOJI:
+            return None, SkipReason.SKIP_PATTERN_MISMATCH, f"K 线不足 {need} 根（当前 {len(seq)} 根）"
+        return None, reason, detail
+    if count >= need:
+        return direction, SkipReason.NONE, ""
+    return None, SkipReason.SKIP_PATTERN_MISMATCH, f"连续{('阳' if direction=='UP' else '阴')}线仅 {count} 根，未达到 {need} 根"
 
 
 def compute_bollinger(candles: Iterable[Candle], period: int, std_mult: float) -> BollingerBand | None:
@@ -398,10 +558,10 @@ def evaluate_kline_signal(result: KlineFetchResult | None, cfg: Any) -> KlineSig
     boll_std = float(getattr(cfg, "boll_std", 2.0) or 2.0)
     doji_policy = str(getattr(cfg, "doji_policy", "SKIP") or "SKIP").upper()
 
-    needs_kline = mode != "PRICE_ONLY" or boll_filter or exit_on_boll
+    needs_kline = bool(streak_enabled) or mode != "PRICE_ONLY" or boll_filter or exit_on_boll
     sig = KlineSignal(source="none", stale=True)
     if not needs_kline:
-        return sig  # 纯价格模式且未启用布林：无需 K 线，允许双向
+        return sig  # 纯价格模式且未启用布林/连阳连阴：无需 K 线，允许双向
 
     if result is None:
         sig.ok = False
@@ -416,6 +576,9 @@ def evaluate_kline_signal(result: KlineFetchResult | None, cfg: Any) -> KlineSig
     sig.stale = result.stale
     sig.close = result.candles[-1].close if result.candles else None
     sig.candles_used = len(result.candles)
+    if result.candles:
+        sig.last_candle_close_ms = result.candles[-1].close_time_ms
+        sig.last_candle_open_ms = result.candles[-1].open_time_ms
 
     if result.stale or not result.candles:
         sig.ok = False
@@ -461,10 +624,49 @@ def evaluate_kline_signal(result: KlineFetchResult | None, cfg: Any) -> KlineSig
                 sig.detail = sig.up_detail = sig.down_detail = detail
                 return sig
 
-    if mode == "PRICE_ONLY":
+    # --- Streak reversal strategy (spec) ---
+    streak_dir: str | None = None
+    streak_count = 0
+    streak_reason = SkipReason.NONE
+    streak_detail = ""
+    if streak_enabled:
+        st = evaluate_streak_override(result.candles, doji_epsilon=0.0, override_threshold=3)
+        streak_dir = st.get("streak_direction")
+        streak_count = int(st.get("streak_count") or 0)
+        sig.streak_direction = streak_dir
+        sig.streak_count = streak_count
+        sig.target_outcome = st.get("target_outcome")
+        sig.override_active = bool(st.get("override_active"))
+        sig.override_mode = st.get("override_mode")
+        sig.override_streak_count = int(st.get("override_streak_count") or 0)
+        sig.anchor_close_ms = st.get("anchor_close_ms") or sig.last_candle_close_ms
+        streak_reason = st.get("reason") or SkipReason.NONE
+        streak_detail = st.get("detail") or ""
+        # keep anchor for dedupe
+        if sig.anchor_close_ms is not None:
+            sig.last_candle_close_ms = int(sig.anchor_close_ms)
+
+    if mode == "PRICE_ONLY" and not streak_enabled:
         up_signal = down_signal = True
         set_reason = SkipReason.NONE
         set_detail = ""
+    elif streak_enabled:
+        # Authoritative signal with override state machine.
+        if sig.target_outcome == "YES":
+            up_signal, down_signal = True, False
+        elif sig.target_outcome == "NO":
+            up_signal, down_signal = False, True
+        else:
+            up_signal = down_signal = False
+        if up_signal or down_signal:
+            set_reason, set_detail = SkipReason.NONE, ""
+        else:
+            if streak_reason == SkipReason.SKIP_DOJI:
+                set_reason, set_detail = SkipReason.SKIP_DOJI, streak_detail or "latest candle is doji"
+            elif streak_reason == SkipReason.SKIP_KLINE_UNAVAILABLE:
+                set_reason, set_detail = streak_reason, streak_detail or "kline unavailable"
+            else:
+                set_reason, set_detail = SkipReason.SKIP_PATTERN_MISMATCH, streak_detail or "no streak signal"
     else:
         up_pattern_ok, up_pattern_reason, up_pattern_detail = (False, SkipReason.SKIP_PATTERN_MISMATCH, "未启用形态")
         down_pattern_ok, down_pattern_reason, down_pattern_detail = (False, SkipReason.SKIP_PATTERN_MISMATCH, "未启用形态")
@@ -472,26 +674,16 @@ def evaluate_kline_signal(result: KlineFetchResult | None, cfg: Any) -> KlineSig
             up_pattern_ok, up_pattern_reason, up_pattern_detail = detect_pattern(result.candles, PATTERN_UP, doji_policy)
         if pattern_down:
             down_pattern_ok, down_pattern_reason, down_pattern_detail = detect_pattern(result.candles, PATTERN_DOWN, doji_policy)
-        streak_dir: str | None = None
-        streak_reason = SkipReason.NONE
-        streak_detail = ""
-        if streak_enabled:
-            streak_dir, streak_reason, streak_detail = detect_streak(result.candles, streak_len, doji_policy)
-        up_signal = up_pattern_ok or (streak_enabled and streak_dir == "UP")
-        down_signal = down_pattern_ok or (streak_enabled and streak_dir == "DOWN")
-        if up_signal:
-            set_reason, set_detail = SkipReason.NONE, ""
-        elif down_signal:
+        up_signal = up_pattern_ok
+        down_signal = down_pattern_ok
+        if up_signal or down_signal:
             set_reason, set_detail = SkipReason.NONE, ""
         else:
-            # 汇总更具体的失败原因（十字星 / 形态不匹配）
             reasons = [up_pattern_reason, down_pattern_reason]
-            if streak_enabled:
-                reasons.append(streak_reason)
             if SkipReason.SKIP_DOJI in reasons:
-                set_reason, set_detail = SkipReason.SKIP_DOJI, "K 线窗口内十字星按 doji_policy=SKIP 跳过"
+                set_reason, set_detail = SkipReason.SKIP_DOJI, "K线窗口内十字星按 doji_policy=SKIP 跳过"
             else:
-                set_reason, set_detail = SkipReason.SKIP_PATTERN_MISMATCH, streak_detail or up_pattern_detail or down_pattern_detail or "形态条件不满足"
+                set_reason, set_detail = SkipReason.SKIP_PATTERN_MISMATCH, up_pattern_detail or down_pattern_detail or "形态条件不满足"
 
     sig.up_signal = up_signal
     sig.down_signal = down_signal

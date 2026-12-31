@@ -140,7 +140,7 @@ def test_frontend_has_null_guards_and_sim_reconcile_view():
     assert 'function safeRender(name, fn)' in html
     assert "warnDomOnce(" in html
     assert "if (wrap) wrap.innerHTML = html" in html
-    assert "模拟估算结算 / 对账视图（参考）" in html
+    assert "模拟结算价 / 参考图（参考）" in html
     assert "SIM_EST" in html
     assert "EST_REF" in html
     assert 'id="statusExecMode" style="display:none"' in html

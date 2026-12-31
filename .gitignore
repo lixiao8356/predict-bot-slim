@@ -1,4 +1,4 @@
-﻿.env
+.env
 .env.*
 !.env.example
 *.pem
@@ -15,7 +15,6 @@
 *.backup-*
 *.tar.gz
 *.zip
-runtime_config.json
 data/
 backups/
 __pycache__/

@@ -297,11 +297,16 @@ class StateStore:
             existing = self.get_order(local_order_id)
             if existing is None:
                 return False
-            if existing.status in ("FILLED",) and status == "CANCELLED":
-                return False
+            # FILLED is terminal and must not be overwritten.
+            if existing.status == "FILLED":
+                return status == "FILLED"
+            # Do not downgrade PARTIALLY_FILLED to OPEN/PENDING.
+            if existing.status == "PARTIALLY_FILLED" and status in ("OPEN", "PENDING"):
+                status = "PARTIALLY_FILLED"
             raw = dict(existing.raw)
             if reason:
                 raw["status_reason"] = reason
+            raw["last_status_update"] = utc_iso(now_ts)
             self._conn.execute(
                 "UPDATE orders SET status = ?, updated_at = ?, raw_json = ? WHERE local_order_id = ?",
                 (status, utc_iso(now_ts), json.dumps(raw, ensure_ascii=False, separators=(",", ":")), local_order_id),
@@ -331,7 +336,7 @@ class StateStore:
         side: str | None = None,
         outcome: str | None = None,
     ) -> list[OrderRecord]:
-        clauses = ["status IN ('OPEN', 'PENDING')"]
+        clauses = ["status IN ('OPEN', 'PENDING', 'PARTIALLY_FILLED')"]
         params: list[Any] = []
         if market_id is not None:
             clauses.append("market_id = ?")
@@ -434,93 +439,168 @@ class StateStore:
         now_ts: float,
         *,
         max_daily_loss_usdt: float | None = None,
+        cumulative_filled_qty: float | None = None,
+        cumulative_avg_price: float | None = None,
     ) -> FillResult:
-        """原子记录一笔整单成交：更新订单、仓位状态与当日统计，并在触及阈值时锁存熔断。
+        """Atomically record a full or incremental fill.
 
-        目前只支持整单成交（fill_qty == order.qty）；部分成交在实盘对账中先保持挂单。
+        Supports repeated incremental fills for the same order.
+        - If cumulative_filled_qty is provided, it is treated as exchange-reported total filled qty
+          (idempotent: <= already filled => no-op).
+        - If cumulative_avg_price is provided together with cumulative_filled_qty, the incremental fill
+          price is derived from cumulative averages (so we do not mis-book the delta).
+        - Otherwise fill_qty is treated as incremental delta quantity and fill_price as that delta price.
         """
         if fill_price <= 0 or fill_price >= 1:
-            raise StateStoreError(f"成交价超出合法范围 (0,1)：{fill_price}")
-        if fill_qty <= 0:
-            raise StateStoreError(f"成交数量必须为正：{fill_qty}")
+            raise StateStoreError(f"invalid fill price: {fill_price}")
+        if fill_qty is None or float(fill_qty) <= 0:
+            if cumulative_filled_qty is None:
+                raise StateStoreError(f"invalid fill qty: {fill_qty}")
         now_iso = utc_iso(now_ts)
         date_key = utc_date_str(now_ts)
+        realized_delta = 0.0
+        state_before = "FLAT"
+        state_after = "FLAT"
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 order_row = self._conn.execute("SELECT * FROM orders WHERE local_order_id = ?", (local_order_id,)).fetchone()
                 if order_row is None:
-                    raise StateStoreError(f"本地订单不存在：{local_order_id}")
+                    raise StateStoreError(f"order not found: {local_order_id}")
                 order = self._row_to_order(order_row)
                 if order.status == "FILLED":
-                    raise StateStoreError(f"订单已成交，禁止重复记账：{local_order_id}")
+                    self._conn.execute("COMMIT")
+                    order_after = self.get_order(local_order_id)
+                    position_after = self.get_position(order.market_id)
+                    daily_after = self.get_daily_stats(trade_date=date_key)
+                    assert order_after is not None and position_after is not None
+                    return FillResult(order=order_after, position=position_after, realized_delta=0.0, daily=daily_after, state_before=position_after.state, state_after=position_after.state)
                 if order.status in ("CANCELLED", "REJECTED", "EXPIRED", "INVALIDATED"):
-                    raise StateStoreError(f"订单状态 {order.status} 不允许成交记账：{local_order_id}")
-                if abs(float(fill_qty) - order.qty) > 1e-6:
-                    raise StateStoreError("仅支持整单成交：fill_qty 必须等于订单 qty")
+                    raise StateStoreError(f"order status {order.status} cannot be filled: {local_order_id}")
 
-                price_d = float(fill_price)
-                qty_d = round(float(fill_qty), 8)
-                notional = round(price_d * qty_d, 8)
-                realized_delta = 0.0
+                already = round(float(order.filled_qty or 0.0), 8)
+                order_qty = round(float(order.qty), 8)
+
+                if cumulative_filled_qty is not None:
+                    cum_qty = round(float(cumulative_filled_qty), 8)
+                    if cum_qty <= already + 1e-8:
+                        self._conn.execute("COMMIT")
+                        order_after = self.get_order(local_order_id)
+                        position_after = self.get_position(order.market_id)
+                        daily_after = self.get_daily_stats(trade_date=date_key)
+                        assert order_after is not None and position_after is not None
+                        return FillResult(order=order_after, position=position_after, realized_delta=0.0, daily=daily_after, state_before=(position_after.state if position_after else "FLAT"), state_after=(position_after.state if position_after else "FLAT"))
+                    if cum_qty > order_qty + 1e-6:
+                        cum_qty = order_qty
+                    delta_qty = round(cum_qty - already, 8)
+                    if cumulative_avg_price is not None and float(cumulative_avg_price) > 0:
+                        prev_avg = float(order.avg_fill_price or 0.0)
+                        total_notional = float(cumulative_avg_price) * cum_qty
+                        prev_notional = prev_avg * already
+                        delta_notional = total_notional - prev_notional
+                        delta_price = (delta_notional / delta_qty) if (delta_qty > 0 and delta_notional > 0) else float(fill_price)
+                    else:
+                        delta_price = float(fill_price)
+                else:
+                    delta_qty = round(float(fill_qty), 8)
+                    delta_price = float(fill_price)
+
+                if delta_qty <= 1e-8:
+                    self._conn.execute("COMMIT")
+                    order_after = self.get_order(local_order_id)
+                    position_after = self.get_position(order.market_id)
+                    daily_after = self.get_daily_stats(trade_date=date_key)
+                    assert order_after is not None and position_after is not None
+                    return FillResult(order=order_after, position=position_after, realized_delta=0.0, daily=daily_after, state_before=(position_after.state if position_after else "FLAT"), state_after=(position_after.state if position_after else "FLAT"))
+
+                new_filled = round(already + delta_qty, 8)
+                if new_filled > order_qty + 1e-6:
+                    raise StateStoreError(f"fill exceeds order qty: filled={new_filled} order_qty={order_qty}")
+                if new_filled > order_qty:
+                    new_filled = order_qty
+                    delta_qty = round(new_filled - already, 8)
+                if delta_price <= 0 or delta_price >= 1:
+                    raise StateStoreError(f"invalid incremental fill price: {delta_price}")
+
+                prev_avg = float(order.avg_fill_price or 0.0)
+                new_avg = float(delta_price) if already <= 1e-8 else (((prev_avg * already) + (float(delta_price) * delta_qty)) / max(new_filled, 1e-8))
+
+                price_d = float(delta_price)
+                qty_d = round(float(delta_qty), 8)
                 pos_row = self._conn.execute("SELECT * FROM positions WHERE market_id = ?", (order.market_id,)).fetchone()
                 existing = self._row_to_position(pos_row) if pos_row else None
 
                 if order.side == "BUY":
-                    if existing is not None and existing.state != "FLAT":
-                        raise StateStoreError(
-                            f"市场 {order.market_id} 已有持仓（{existing.state}），禁止重复开仓；挂单需要先撤销"
-                        )
                     prior_realized = existing.realized_pnl if existing is not None else 0.0
                     market_title = existing.market_title if existing is not None else ""
                     timeframe = existing.timeframe if existing is not None else ""
                     end_ts = existing.end_ts if existing is not None else None
-                    self._conn.execute(
-                        "INSERT INTO positions (market_id, market_title, timeframe, outcome, state, entry_price, total_qty, remaining_qty, realized_pnl, end_ts, opened_at, updated_at) "
-                        "VALUES (?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?) "
-                        "ON CONFLICT(market_id) DO UPDATE SET outcome = excluded.outcome, state = 'OPEN', entry_price = excluded.entry_price, "
-                        "total_qty = excluded.total_qty, remaining_qty = excluded.remaining_qty, opened_at = excluded.opened_at, updated_at = excluded.updated_at",
-                        (order.market_id, market_title, timeframe, order.outcome, price_d, qty_d, qty_d, prior_realized, end_ts, now_iso, now_iso),
-                    )
-                    state_before = existing.state if existing is not None else "FLAT"
-                    state_after = "OPEN"
+                    if existing is None or existing.state == "FLAT":
+                        self._conn.execute(
+                            "INSERT INTO positions (market_id, market_title, timeframe, outcome, state, entry_price, total_qty, remaining_qty, realized_pnl, end_ts, opened_at, updated_at) "
+                            "VALUES (?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?) "
+                            "ON CONFLICT(market_id) DO UPDATE SET outcome = excluded.outcome, state = 'OPEN', entry_price = excluded.entry_price, "
+                            "total_qty = excluded.total_qty, remaining_qty = excluded.remaining_qty, opened_at = excluded.opened_at, updated_at = excluded.updated_at",
+                            (order.market_id, market_title, timeframe, order.outcome, price_d, qty_d, qty_d, prior_realized, end_ts, now_iso, now_iso),
+                        )
+                        state_before = existing.state if existing is not None else "FLAT"
+                        state_after = "OPEN"
+                    else:
+                        # Only allow continuation of the SAME partially-filled BUY order.
+                        if already <= 1e-8:
+                            raise StateStoreError(f"market {order.market_id} already has open position ({existing.state}); duplicate BUY entry blocked")
+                        if existing.outcome != order.outcome:
+                            raise StateStoreError(f"BUY fill outcome {order.outcome} mismatches position {existing.outcome}")
+                        old_qty = float(existing.total_qty or 0.0)
+                        old_remaining = float(existing.remaining_qty or 0.0)
+                        old_entry = float(existing.entry_price or 0.0)
+                        new_total = round(old_qty + qty_d, 8)
+                        new_remaining = round(old_remaining + qty_d, 8)
+                        new_entry = (((old_entry * old_qty) + (price_d * qty_d)) / new_total) if new_total > 0 else price_d
+                        self._conn.execute(
+                            "UPDATE positions SET state = 'OPEN', entry_price = ?, total_qty = ?, remaining_qty = ?, updated_at = ? WHERE market_id = ?",
+                            (round(new_entry, 8), new_total, new_remaining, now_iso, order.market_id),
+                        )
+                        state_before = existing.state
+                        state_after = "OPEN"
                 elif order.side == "SELL":
-                    if existing is None or existing.state not in ("OPEN", "TP1_DONE"):
-                        raise StateStoreError(f"市场 {order.market_id} 无持仓，无法卖出")
+                    if existing is None or existing.state == "FLAT":
+                        raise StateStoreError(f"no position to sell for market {order.market_id}")
                     if existing.outcome != order.outcome:
-                        raise StateStoreError(f"卖出方向 {order.outcome} 与持仓方向 {existing.outcome} 不一致")
-                    if existing.remaining_qty + 1e-8 < qty_d:
-                        raise StateStoreError(f"卖出份数 {qty_d} 超过剩余持仓 {existing.remaining_qty}")
-                    realized_delta = round((price_d - existing.entry_price) * qty_d, 8)
-                    remaining_after = round(existing.remaining_qty - qty_d, 8)
+                        raise StateStoreError(f"sell outcome {order.outcome} mismatches position {existing.outcome}")
+                    if float(existing.remaining_qty) + 1e-8 < qty_d:
+                        raise StateStoreError(f"sell qty {qty_d} exceeds remaining {existing.remaining_qty}")
+                    realized_delta = round((price_d - float(existing.entry_price)) * qty_d, 8)
+                    remaining_after = round(float(existing.remaining_qty) - qty_d, 8)
                     if remaining_after < 1e-8:
                         remaining_after = 0.0
-                    if order.purpose == "TP1":
-                        state_after = "FLAT" if remaining_after <= 0.0 else "TP1_DONE"
-                    elif order.purpose in ("TP2", "STOP"):
-                        if remaining_after > 0.0:
-                            raise StateStoreError(f"{order.purpose} 必须是剩余仓位全平，仍剩余 {remaining_after} 份")
-                        state_after = "FLAT"
-                    else:
-                        state_after = existing.state if remaining_after > 0.0 else "FLAT"
                     state_before = existing.state
-                    new_realized = round(existing.realized_pnl + realized_delta, 8)
+                    if remaining_after <= 0.0:
+                        state_after = "FLAT"
+                    elif order.purpose == "TP1" or existing.state == "TP1_DONE":
+                        state_after = "TP1_DONE"
+                    else:
+                        state_after = "OPEN"
+                    new_realized = round(float(existing.realized_pnl) + realized_delta, 8)
                     self._conn.execute(
                         "UPDATE positions SET state = ?, remaining_qty = ?, realized_pnl = ?, updated_at = ? WHERE market_id = ?",
                         (state_after, remaining_after, new_realized, now_iso, order.market_id),
                     )
                 else:
-                    raise StateStoreError(f"未知订单方向：{order.side}")
+                    raise StateStoreError(f"unknown side: {order.side}")
 
                 order_realized = realized_delta if order.side == "SELL" else 0.0
                 raw = dict(order.raw)
-                raw["fill_price"] = price_d
-                raw["fill_qty"] = qty_d
+                raw["last_fill_price"] = price_d
+                raw["last_fill_qty"] = qty_d
                 raw["filled_at"] = now_iso
-                raw["realized_pnl"] = order_realized
+                raw["realized_pnl"] = round(float(raw.get("realized_pnl") or 0.0) + order_realized, 8)
+                raw["cumulative_filled_qty"] = new_filled
+                raw["cumulative_avg_price"] = new_avg
+                final_status = "FILLED" if new_filled >= order_qty - 1e-8 else "PARTIALLY_FILLED"
                 self._conn.execute(
-                    "UPDATE orders SET status = 'FILLED', filled_qty = ?, avg_fill_price = ?, realized_pnl = ?, updated_at = ?, raw_json = ? WHERE local_order_id = ?",
-                    (qty_d, price_d, order_realized, now_iso, json.dumps(raw, ensure_ascii=False, separators=(",", ":")), local_order_id),
+                    "UPDATE orders SET status = ?, filled_qty = ?, avg_fill_price = ?, realized_pnl = ?, updated_at = ?, raw_json = ? WHERE local_order_id = ?",
+                    (final_status, new_filled, round(new_avg, 8), round(float(order.realized_pnl or 0.0) + order_realized, 8), now_iso, json.dumps(raw, ensure_ascii=False, separators=(",", ":")), local_order_id),
                 )
 
                 daily_row = self._get_or_create_daily_in_tx(date_key, now_iso)

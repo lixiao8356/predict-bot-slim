@@ -111,10 +111,10 @@ async def test_resolved_field_mapping_settles_idempotently(tmp_path, clock):
 def test_frontend_position_card_is_compact():
     html = open('static/index.html', 'r', encoding='utf-8').read()
     assert '当期/最新活跃仓位' in html
-    assert '历史仓位' in html and ('折叠' in html or 'details' in html.lower())
+    assert '历史仓位' in html and ('details' in html.lower())
     # compact / fold markers
     assert ('details' in html.lower() or 'toggleSettlementRows' in html)
-    assert '历史未回写（待人工复核）' in html
+    assert '历史未回写（需人工确认）' in html
     assert '待结算（轮询中）' in html
     assert 'id="cancelAllBtn"' in html
     assert 'cancel-one-btn' in html
