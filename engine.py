@@ -115,6 +115,10 @@ class TradingEngine:
         self._manual_locks: dict[str, asyncio.Lock] = {}
         self._settlement_logged: set[str] = set()
 
+        self._settlement_last_poll_at: float | None = None
+        self._settlement_last_error: str | None = None
+        self._settlement_last_error_at: float | None = None
+
         # trading mode: SIM / LIVE (execution channel only; market data always real)
         # Safe default on restart: SIM + running=false unless explicitly confirmed LIVE.
         self.paper_broker = paper_broker or broker
@@ -132,11 +136,18 @@ class TradingEngine:
         if requested_mode not in ("SIM", "LIVE"):
             requested_mode = "SIM"
         # Never auto-bind to LIVE on restart without explicit confirmation.
-        if requested_mode == "LIVE" and not (str(self.aux.get_meta("trading_mode_live_confirmed", "") or "").strip().lower() in ("1", "true", "yes")):
+        live_confirmed = str(self.aux.get_meta("trading_mode_live_confirmed", "") or "").strip().lower() in ("1", "true", "yes")
+        if requested_mode == "LIVE" and not live_confirmed:
             requested_mode = "SIM"
         if requested_mode == "LIVE" and self.live_broker is None:
-            # Lazy: do not instantiate LiveBroker on restart; keep SIM until explicit switch.
-            requested_mode = "SIM"
+            # Restore confirmed LIVE mode for display/execution wiring, but keep running=False.
+            # Do NOT start auth refresh loop or auto-start trading here.
+            try:
+                from broker import LiveBroker
+                self.live_broker = LiveBroker(self.settings, self.store, self.signer, self.client)
+            except Exception:
+                # If live broker cannot be constructed, fall back to SIM safely.
+                requested_mode = "SIM"
         self.trading_mode: str = requested_mode
         self.broker = self.paper_broker if self.trading_mode == "SIM" else (self.live_broker or self.paper_broker)
         self._mode_lock = asyncio.Lock()
@@ -1239,11 +1250,14 @@ class TradingEngine:
                 )
 
     async def _process_settlements(self, now: float, cfg: StrategyConfig) -> None:
+        self._settlement_last_poll_at = now
         self._reconcile_flat_positions(now, cfg)
         self._mark_expired_open_settlements(now, cfg)
         try:
             pending_rows = self.aux.list_pending_settlements()
-        except Exception:
+        except Exception as exc:
+            self._settlement_last_error = f"list_pending_settlements failed: {exc}"
+            self._settlement_last_error_at = now
             return
         for row in pending_rows:
             market_id = str(row["market_id"])
@@ -1253,14 +1267,28 @@ class TradingEngine:
                 self._last_skip_reason = SkipReason.SKIP_PENDING_SETTLEMENT.value
                 continue
             market = self._aux_market(row)
-            outcome, detail = await self._resolve_settlement_outcome(market, row, now)
+            try:
+                outcome, detail = await self._resolve_settlement_outcome(market, row, now)
+                self._settlement_last_error = None
+            except Exception as exc:
+                outcome, detail = None, f"resolve_error:{type(exc).__name__}:{exc}"
+                self._settlement_last_error = f"{market_id}: {detail}"
+                self._settlement_last_error_at = now
+                self._throttle_log(
+                    f"settle_resolve_err:{market_id}",
+                    "warning",
+                    "settlement",
+                    f"结算结果查询异常（将继续轮询）：{market_id} {detail}",
+                    now,
+                    interval=60.0,
+                )
             if outcome is None:
                 # stale manual marker cleanup (safe: does not alter position/fills)
                 if row.get("pending_manual_request_id"):
                     try:
                         cleared = self.aux.clear_stale_pending_manual(market_id, now, max_age_seconds=120.0)
                         if cleared:
-                            self.record_log("warning", "settlement", f"已清理悬挂的手工平仓请求标记：{market_id}（结算等待期间超时未闭环）", now)
+                            self.record_log("warning", "settlement", f"检测到长期未确认的手动平仓请求标记（{market_id}），已清除等待但期间超时未回执。", now)
                             row = dict(row)
                             row["pending_manual_request_id"] = None
                     except Exception:
@@ -1282,21 +1310,57 @@ class TradingEngine:
 
                 self._last_skip_reason = SkipReason.SKIP_PENDING_SETTLEMENT.value
                 if long_unresolved:
-                    self._last_reason = f"EXPIRED_UNRESOLVED：{market_id} 超过核对阈值仍无官方结算结果：{detail}"
-                    try:
-                        self.aux.mark_expired_unresolved(market_id, now, reason="EXPIRED_UNRESOLVED")
-                        row = dict(row)
-                        row["close_reason"] = "EXPIRED_UNRESOLVED"
-                    except Exception:
-                        pass
-                    self._throttle_log(
-                        f"settle_unresolved:{market_id}",
-                        "warning",
-                        "settlement",
-                        f"过期未结算待核对：{market_id} 已超过较长核对阈值仍无官方结果（{detail}）。已标记为 EXPIRED_UNRESOLVED（不计入重复盈亏），将继续低频核对。",
-                        now,
-                        interval=300.0,
-                    )
+                    # SIM/DRY_RUN only: explicit, auditable fallback settlement when official result is unavailable.
+                    # Never overwrite/guess for real-live official settlement paths.
+                    sim_fallback_enabled = bool(self.settings.dry_run)
+                    if sim_fallback_enabled:
+                        pos_outcome = str(row.get("outcome") or "").upper()
+                        if pos_outcome in ("YES", "NO"):
+                            outcome = "NO" if pos_outcome == "YES" else "YES"
+                            detail = f"SIM_FALLBACK_LOSS（DRY_RUN 无官方结果兜底，按到期全损结算；{detail}）"
+                            self._throttle_log(
+                                f"settle_sim_fallback:{market_id}",
+                                "warning",
+                                "settlement",
+                                f"SIM/DRY_RUN 结算兜底：{market_id} 超过核对窗口仍无官方结果，按到期全损兜底结算（outcome={outcome}）。",
+                                now,
+                                interval=300.0,
+                            )
+                            # fall through to finalize_settled below with explicit SIM fallback outcome
+                        else:
+                            self._last_reason = f"EXPIRED_UNRESOLVED：{market_id} 超过核对窗口仍无官方结果：{detail}"
+                            try:
+                                self.aux.mark_expired_unresolved(market_id, now, reason="EXPIRED_UNRESOLVED")
+                                row = dict(row)
+                                row["close_reason"] = "EXPIRED_UNRESOLVED"
+                            except Exception:
+                                pass
+                            self._throttle_log(
+                                f"settle_unresolved:{market_id}",
+                                "warning",
+                                "settlement",
+                                f"结算未回写待核对：{market_id} 已超过较长核对窗口仍无官方结果（{detail}）。已标记为 EXPIRED_UNRESOLVED，不会重复计入盈亏；请稍后关注频率核对。",
+                                now,
+                                interval=300.0,
+                            )
+                            continue
+                    else:
+                        self._last_reason = f"EXPIRED_UNRESOLVED：{market_id} 超过核对窗口仍无官方结果：{detail}"
+                        try:
+                            self.aux.mark_expired_unresolved(market_id, now, reason="EXPIRED_UNRESOLVED")
+                            row = dict(row)
+                            row["close_reason"] = "EXPIRED_UNRESOLVED"
+                        except Exception:
+                            pass
+                        self._throttle_log(
+                            f"settle_unresolved:{market_id}",
+                            "warning",
+                            "settlement",
+                            f"结算未回写待核对：{market_id} 已超过较长核对窗口仍无官方结果（{detail}）。已标记为 EXPIRED_UNRESOLVED，不会重复计入盈亏；请稍后关注频率核对。",
+                            now,
+                            interval=300.0,
+                        )
+                        continue
                 else:
                     # keep as pending polling (not unresolved-red)
                     if str(row.get("close_reason") or "") == "EXPIRED_UNRESOLVED":
@@ -1315,7 +1379,7 @@ class TradingEngine:
                         now,
                         interval=30.0,
                     )
-                continue
+                    continue
             daily_before = self._combined_daily(now, cfg)
             breaker_active = bool(
                 daily_before.circuit_breaker or daily_before.realized_pnl <= -abs(cfg.max_daily_loss_usdt) + EPS
@@ -2312,6 +2376,45 @@ class TradingEngine:
         except Exception as exc:
             return {"changed": False, "error": str(exc), "state": dict(self._streak_state)}
 
+    def _is_paper_order(self, item: dict[str, Any]) -> bool:
+        try:
+            if bool(item.get("dry_run")):
+                return True
+        except Exception:
+            pass
+        ex_id = str(item.get("exchange_order_id") or item.get("id") or "").strip().lower()
+        return ex_id.startswith("paper-")
+
+    def _is_live_display_mode(self) -> bool:
+        return str(getattr(self, "trading_mode", "SIM") or "SIM").upper() == "LIVE"
+
+    def _annotate_order_for_display(self, item: dict[str, Any]) -> dict[str, Any]:
+        status = str(item.get("status") or "").upper()
+        filled_qty = float(item.get("filled_qty") or 0.0)
+        ex_id = str(item.get("exchange_order_id") or item.get("id") or "").strip().lower()
+        is_paper = bool(item.get("dry_run")) or ex_id.startswith("paper-")
+        # ?? CANCELLED ????????????????????????????
+        if (not is_paper) and status == "CANCELLED" and filled_qty <= 1e-9:
+            item["display_status"] = "CANCELLED_UNFILLED"
+            item["display_status_label"] = "????????"
+            item["settlement_state"] = "CANCELLED_UNFILLED"
+            # prevent UI from treating as pending settlement
+            item["realized_pnl"] = item.get("realized_pnl") if item.get("realized_pnl") is not None else None
+            item["pnl"] = item.get("pnl") if item.get("pnl") is not None else None
+        return item
+
+    def _filter_orders_for_display(self, items: list[dict[str, Any]], *, live_only: bool | None = None) -> list[dict[str, Any]]:
+        live = self._is_live_display_mode() if live_only is None else bool(live_only)
+        out: list[dict[str, Any]] = []
+        for raw in items or []:
+            if not isinstance(raw, dict):
+                continue
+            item = dict(raw)
+            if live and self._is_paper_order(item):
+                continue
+            out.append(self._annotate_order_for_display(item))
+        return out
+
     def _order_summary(self, market_id: str | None = None) -> dict[str, Any]:
         try:
             open_orders = [o.to_dict() for o in self.store.list_open_orders(market_id=market_id)]
@@ -2331,6 +2434,8 @@ class TradingEngine:
             _m = {}
         for item in open_orders:
             item.setdefault("exec_mode", _m.get(str(item.get("local_order_id") or "")) or self.trading_mode)
+        # LIVE ????????? paper/sim ?????? store/broker ??????
+        open_orders = self._filter_orders_for_display(open_orders)
         return {"open_orders": open_orders, "open_order_count": len(open_orders)}
 
     async def cancel_order_manual(
@@ -3492,6 +3597,9 @@ class TradingEngine:
                     _o["updated_ts"] = datetime.fromisoformat(str(_o["updated_at"]).replace("Z", "+00:00")).timestamp()
                 except Exception:
                     _o["updated_ts"] = None
+        # LIVE 实盘展示口径：过滤 paper-/dry_run 历史订单，但不影响底层 store/broker 撤单风控
+        orders = self._filter_orders_for_display(orders)
+        open_orders = self._filter_orders_for_display(open_orders)
         try:
             _all_ids = list({str(o.get("local_order_id") or "") for o in (orders + open_orders) if o.get("local_order_id")})
             _mode_map = self.aux.list_order_exec_modes(_all_ids)
@@ -3513,6 +3621,7 @@ class TradingEngine:
                 pnl_log.append(item)
         except Exception:
             pnl_log = []
+        pnl_log = self._filter_orders_for_display(pnl_log)
 
         try:
             base_daily = self.store.get_daily_stats(now)
@@ -3641,14 +3750,86 @@ class TradingEngine:
                     item["poll_ready"] = now >= float(item["eligible_at"]) - EPS
                 settlement_positions.append(item)
             settlement_ledger = self.aux.list_ledger(limit=30)
+            # LIVE ????????? paper- ??????????????
+            if self._is_live_display_mode():
+                settlement_positions = [p for p in settlement_positions if not str(p.get("market_id") or "").lower().startswith("paper-")]
+                settlement_ledger = [r for r in settlement_ledger if not str((r or {}).get("market_id") or "").lower().startswith("paper-")]
         except Exception:
             settlement_positions = []
             settlement_ledger = []
+        # Enrich orders/pnl_log view with settlement results (read-only view backfill; no DB rewrite).
+        try:
+            _settle_by_market: dict[str, dict[str, Any]] = {}
+            for _sp in settlement_positions:
+                _mid = str(_sp.get("market_id") or "")
+                if not _mid:
+                    continue
+                _settle_by_market[_mid] = _sp
+            for _o in orders:
+                _mid = str(_o.get("market_id") or "")
+                _sp = _settle_by_market.get(_mid)
+                if not _sp:
+                    continue
+                _phase = str(_sp.get("phase") or "").upper()
+                _close_reason = str(_sp.get("close_reason") or "").upper()
+                _settled_at = _sp.get("settled_at")
+                _outcome_result = _sp.get("outcome_result") or _sp.get("resolved_outcome")
+                _net_pnl = _sp.get("net_pnl")
+                # Backfill only when settlement is actually settled (or has explicit resolved outcome/pnl)
+                _is_settled = (_phase == "SETTLED") or (_settled_at is not None and str(_settled_at) != "" and float(_settled_at or 0) > 0)
+                if _is_settled:
+                    if _o.get("settled_at") in (None, "", 0):
+                        _o["settled_at"] = _settled_at
+                    if _o.get("outcome_result") in (None, ""):
+                        _o["outcome_result"] = _outcome_result
+                    if _o.get("realized_pnl") is None and _net_pnl is not None:
+                        try:
+                            _o["realized_pnl"] = float(_net_pnl)
+                        except Exception:
+                            pass
+                    if _o.get("pnl") is None and _o.get("realized_pnl") is not None:
+                        _o["pnl"] = _o.get("realized_pnl")
+                    _o["settlement_phase"] = _phase or _o.get("settlement_phase")
+                    _o["close_reason"] = _close_reason or _o.get("close_reason")
+                elif _close_reason == "EXPIRED_UNRESOLVED" or _phase == "PENDING_SETTLEMENT":
+                    # expose unresolved/pending marker for UI (no fake pnl)
+                    _o.setdefault("settlement_phase", _phase)
+                    if _close_reason:
+                        _o.setdefault("close_reason", _close_reason)
+            for _o in pnl_log:
+                _mid = str(_o.get("market_id") or "")
+                _sp = _settle_by_market.get(_mid)
+                if not _sp:
+                    continue
+                _phase = str(_sp.get("phase") or "").upper()
+                _settled_at = _sp.get("settled_at")
+                _outcome_result = _sp.get("outcome_result") or _sp.get("resolved_outcome")
+                _net_pnl = _sp.get("net_pnl")
+                _is_settled = (_phase == "SETTLED") or (_settled_at is not None and str(_settled_at) != "" and float(_settled_at or 0) > 0)
+                if _is_settled:
+                    if _o.get("settled_at") in (None, "", 0):
+                        _o["settled_at"] = _settled_at
+                    if _o.get("outcome_result") in (None, ""):
+                        _o["outcome_result"] = _outcome_result
+                    if _o.get("realized_pnl") is None and _net_pnl is not None:
+                        try:
+                            _o["realized_pnl"] = float(_net_pnl)
+                        except Exception:
+                            pass
+        except Exception:
+            pass
+
+        unresolved_count = sum(1 for p in settlement_positions if str(p.get("close_reason") or "").upper() == "EXPIRED_UNRESOLVED" and str(p.get("phase") or "").upper() != "SETTLED")
         settlement_view = {
             "enabled": cfg.settlement_mode,
             "grace_seconds": cfg.settlement_grace_seconds,
             "pending_count": sum(1 for p in settlement_positions if p.get("phase") == "PENDING_SETTLEMENT"),
             "active_count": sum(1 for p in settlement_positions if p.get("phase") in ("OPEN", "PENDING_SETTLEMENT")),
+            "unresolved_count": unresolved_count,
+            "last_poll_at": self._settlement_last_poll_at,
+            "last_error": self._settlement_last_error,
+            "last_error_at": self._settlement_last_error_at,
+            "sim_fallback_enabled": bool(self.settings.dry_run),
             "positions": settlement_positions,
             "ledger": settlement_ledger,
         }

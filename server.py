@@ -216,8 +216,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             store.close()
             await client.close()
             raise
-        # Safe startup: default to SIM execution. Do NOT instantiate LiveBroker or start
-        # live auth refresh loop until user explicitly switches to LIVE.
+        # Safe startup: do NOT start trading or auth refresh loop automatically.
+        # Trading mode is restored by engine from persisted confirmation (confirmed LIVE -> LIVE, else SIM).
         paper_broker: Any = PaperBroker(app_settings, store, signer)
         broker = paper_broker
         discovery = MarketDiscovery(app_settings, client, broker, config_manager)
@@ -231,7 +231,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             discovery,
             paper_broker=paper_broker,
             live_broker=None,
-            trading_mode="SIM",
+            trading_mode=None,
         )
 
         app.state.settings = app_settings

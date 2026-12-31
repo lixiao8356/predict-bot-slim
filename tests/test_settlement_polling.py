@@ -62,13 +62,15 @@ async def test_pending_settlement_polls_before_marking_unresolved(tmp_path, cloc
     assert row["phase"] == "PENDING_SETTLEMENT"
     assert (row.get("close_reason") or "") != "EXPIRED_UNRESOLVED"
 
-    # after long threshold and seen-unresolved window: mark as unresolved
+    # after long threshold and seen-unresolved window: DRY_RUN/SIM explicit fallback settles (auditable full loss)
     clock.set(BASE + 20.0 + 1900.0)
     await engine.step(BASE + 20.0 + 1900.0)
     row2 = engine.aux.get_position(market.market_id)
     assert row2 is not None
-    assert row2["phase"] == "PENDING_SETTLEMENT"
-    assert row2.get("close_reason") == "EXPIRED_UNRESOLVED"
+    assert row2["phase"] == "SETTLED"
+    assert row2.get("outcome_result") == "NO"  # YES position loses in SIM fallback
+    assert float(row2.get("net_pnl") or 0.0) == pytest.approx(-0.8)
+    assert row2.get("settled_at") is not None
 
 
 @pytest.mark.asyncio

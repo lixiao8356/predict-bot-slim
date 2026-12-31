@@ -442,7 +442,7 @@
     <div class="status-card" id="statusBreakerCard">
       <div class="label">日内熔断 / 风险</div>
       <div class="value" id="statusBreaker">熔断：正常</div>
-      <div class="sub" id="statusBreakerSub">当日盈亏 0.0000 / 上限 -20.00 USDT</div>
+      <div class="sub" id="statusBreakerSub">当日PnL 0.0000 / 上限 -20.00 USDT</div>
     </div>
   </section>
 
@@ -468,7 +468,6 @@
             <div class="kv"><div class="k">YES 买一 / 卖一</div><div class="v" id="statYes">—</div></div>
             <div class="kv"><div class="k">NO 买一 / 卖一</div><div class="v" id="statNo">—</div></div>
             <div class="kv"><div class="k">价差 / 深度</div><div class="v" id="statDepth">—</div></div>
-            <div class="kv"><div class="k">最近原因 / 跳过码</div><div class="v" id="statReason" style="font-family:var(--sans);font-weight:500">—</div></div>
           </div>
           <div style="height:6px"></div>
           <details class="book-details" id="bookDetails" open>
@@ -1633,11 +1632,15 @@
   }
     function renderTradingMode(s) {
     try { renderStreakStrategy(s); } catch (_) {}
-    const mode = String((s && (s.trading_mode || (s.dry_run ? "SIM" : "LIVE"))) || "SIM").toUpperCase();
+    const rawMode = String((s && (s.trading_mode ?? "")) || "").trim().toUpperCase();
+    const dryRun = Boolean(s && (s.dry_run === true || String(s.dry_run).toLowerCase() === "true"));
+    // SIM 优先：dry_run=true 或 trading_mode=SIM 时统一显示模拟，避免后端误报 mode_label 覆盖
+    const isSim = dryRun || rawMode === "SIM" || rawMode === "" ;
+    const isLive = !isSim && rawMode === "LIVE";
+    const mode = isLive ? "LIVE" : "SIM";
     const pill = $("#statusExecMode");
     const btn = $("#modeToggleBtn");
     const modeLabel = $("#statusMode");
-    const isLive = mode === "LIVE";
     // Top badge: keep only effective execution mode (no conflicting "实盘 LIVE" gray badge in SIM).
     if (modeLabel) {
       modeLabel.textContent = isLive ? "实盘 LIVE" : "模拟 SIM";
@@ -1658,7 +1661,9 @@
   }
   async function switchTradingMode() {
     if (tradingModePending) return;
-    const current = String((status && status.trading_mode) || "SIM").toUpperCase();
+    const rawMode = String((status && (status.trading_mode ?? "")) || "").trim().toUpperCase();
+    const dryRun = Boolean(status && (status.dry_run === true || String(status.dry_run).toLowerCase() === "true"));
+    const current = (dryRun || rawMode !== "LIVE") ? "SIM" : "LIVE";
     const target = current === "LIVE" ? "SIM" : "LIVE";
     if (target === "LIVE") {
       const running = Boolean(status && status.running);
@@ -1706,10 +1711,14 @@
   }
 
   function renderTopStatus(s) {
+    try {
     const cfg = s.config || {};
     const modeLabel = $("#statusMode");
     if (modeLabel) {
-      const isLive = String(s.trading_mode || (s.dry_run ? "SIM" : "LIVE")).toUpperCase() === "LIVE";
+      const rawMode = String((s && (s.trading_mode ?? "")) || "").trim().toUpperCase();
+      const dryRun = Boolean(s && (s.dry_run === true || String(s.dry_run).toLowerCase() === "true"));
+      const isSim = dryRun || rawMode === "SIM" || rawMode === "";
+      const isLive = !isSim && rawMode === "LIVE";
       modeLabel.textContent = isLive ? "实盘 LIVE" : "模拟 SIM";
       modeLabel.className = "pill " + (isLive ? "live" : "sim");
       modeLabel.title = isLive ? "当前生效执行模式：实盘 LIVE" : "当前生效执行模式：模拟 SIM";
@@ -1743,38 +1752,81 @@
         clockEl.title = "服务器时间（Asia/Shanghai, UTC+8）：等待 /api/status 返回";
       }
     }
+    } catch (e) { warnDomOnce('top.status', '[predict] render failed: top.status -> ' + (e && e.message ? e.message : e)); }
 
-    // 顶部资金管理卡片
+    // 顶部资金管理卡片（独立容错）
     try {
-      const mm = s.money_management || {};
-      const stair = s.stair || {};
-      const pos = s.position || {};
-      const mode = String(mm.mode || cfg.money_management_mode || 'FIXED').toUpperCase();
-      const modeLabel = (mode === 'STAIR') ? '楼梯加注' : '固定金额';
+      const cfg = (s && s.config) || {};
+      const mm = (s && s.money_management) || {};
+      const stair = (s && s.stair) || {};
+      const pos = (s && s.position) || {};
+      const mmMode = String(mm.mode || '').toUpperCase();
+      const stairMode = String(stair.mode || '').toUpperCase();
+      const isStair = (mmMode === 'STAIR' || stairMode === 'STAIR' || String(cfg.money_management_mode || '').toUpperCase() === 'STAIR');
+      const mode = isStair ? 'STAIR' : 'FLAT';
       const level = Number.isFinite(Number(mm.level)) ? Number(mm.level) : (Number.isFinite(Number(stair.level)) ? Number(stair.level) : 1);
-      const amountCandidates = [mm.display_order_usdt, mm.final_budget_usdt, mm.after_max_order_usdt, mm.after_quota_usdt, mm.raw_budget_usdt, cfg.order_usdt, cfg.base_order_usdt];
+      const levelNum = Math.max(1, Number(level) || 1);
+      const ladder = Array.isArray(stair.ladder) ? stair.ladder : (Array.isArray(mm.ladder) ? mm.ladder : (Array.isArray(cfg.stair_ladder) ? cfg.stair_ladder : []));
+      const ladderMult = (isStair && ladder.length > 0)
+        ? Number(ladder[Math.max(0, Math.min(ladder.length - 1, levelNum - 1))])
+        : null;
+      const mult = Number.isFinite(Number(mm.multiplier)) ? Number(mm.multiplier)
+        : (Number.isFinite(Number(stair.multiplier)) ? Number(stair.multiplier) : ladderMult);
+      const baseUsdt = Number(cfg.base_order_usdt);
+
+      const amountCandidates = [
+        mm.display_order_usdt, mm.final_budget_usdt, mm.after_max_order_usdt, mm.after_quota_usdt, mm.raw_budget_usdt,
+        stair.order_usdt, stair.current_level_amount, stair.level_amount,
+        cfg.order_usdt, cfg.base_order_usdt
+      ];
       let amount = null;
       for (const c of amountCandidates) {
         const n = Number(c);
         if (Number.isFinite(n) && n > 0) { amount = n; break; }
       }
-      if (amount === null) {
+      // STAIR 模式兜底：优先当前档位金额 / 生效预算 / base_order_usdt * 倍率，避免回退 FLAT·档位1·— USDT
+      if ((amount === null || !(Number.isFinite(amount) && amount > 0)) && isStair) {
+        const computed = (Number.isFinite(baseUsdt) && baseUsdt > 0 && Number.isFinite(Number(mult)) && Number(mult) > 0)
+          ? (baseUsdt * Number(mult))
+          : null;
+        for (const c of [mm.display_order_usdt, mm.final_budget_usdt, stair.current_level_amount, stair.order_usdt, computed, cfg.base_order_usdt, cfg.order_usdt]) {
+          const n = Number(c);
+          if (Number.isFinite(n) && n > 0) { amount = n; break; }
+        }
+      }
+      if (amount === null && !isStair) {
         for (const c of amountCandidates) {
           const n = Number(c);
           if (Number.isFinite(n)) { amount = n; break; }
         }
       }
-      const amountText = Number.isFinite(Number(amount)) ? (fmt(Number(amount), 2) + ' USDT') : '-- USDT';
+      if (isStair && !(Number.isFinite(Number(amount)) && Number(amount) > 0) && Number.isFinite(baseUsdt) && baseUsdt > 0) {
+        amount = baseUsdt;
+      }
+      const amountNum = Number(amount);
+      const amountText = (Number.isFinite(amountNum) && amountNum > 0)
+        ? (amountNum.toFixed(2) + ' USDT')
+        : ((isStair && Number.isFinite(baseUsdt) && baseUsdt > 0) ? (baseUsdt.toFixed(2) + ' USDT') : '-- USDT');
+
       const posState = String(pos.lifecycle_state || pos.state || 'FLAT').toUpperCase();
       const moneyEl = $("#statusMoney");
       const moneySubEl = $("#statusMoneySub");
-      if (moneyEl) moneyEl.textContent = modeLabel + ' · 档位 ' + String(level) + ' · ' + amountText;
+      const modeText = isStair ? 'STAIR' : 'FLAT';
+      if (moneyEl) moneyEl.textContent = modeText + ' · 档位 ' + String(levelNum) + ' · ' + amountText;
       if (moneySubEl) {
-        const reasons = Array.isArray(s.budget_reasons) ? s.budget_reasons.filter(Boolean) : [];
-        const reasonText = reasons.length ? reasons.slice(0, 2).join('；') : (mode === 'STAIR' ? ('当前档位 ' + String(level) + ' / ' + (Number(stair.ladder && stair.ladder.length) || Number(mm.ladder_length) || '-') + ' 档') : '固定金额模式');
-        moneySubEl.textContent = reasonText + (posState && posState !== 'FLAT' ? (' · 持仓 ' + posState) : '');
+        const ladderLen = Number(ladder.length) || Number(mm.ladder_length) || 0;
+        const multText = Number.isFinite(Number(mult)) ? Number(mult).toFixed(2) : '--';
+        if (isStair) {
+          moneySubEl.textContent = '楼梯缆档位 ' + String(levelNum) + ' / ' + (ladderLen > 0 ? String(ladderLen) : '-') + ' 档 · 倍率 ' + multText + (posState && posState !== 'FLAT' ? (' · 持仓 ' + posState) : '');
+        } else {
+          const reasons = Array.isArray(s.budget_reasons) ? s.budget_reasons.filter(Boolean) : [];
+          const reasonText = reasons.length ? reasons.slice(0, 2).join('；') : '固定金额模式';
+          moneySubEl.textContent = reasonText + (posState && posState !== 'FLAT' ? (' · 持仓 ' + posState) : '');
+        }
       }
-    } catch (_) {}
+    } catch (e) {
+      warnDomOnce('top.money', '[predict] render failed: top.money -> ' + (e && e.message ? e.message : e));
+    }
   }
 
   // ================================================================ 渲染：市场 / 时间轴 / 盘口
@@ -1782,6 +1834,9 @@
     const m = s.market || {};
     const t = s.timeline || {};
     const marketId = m.market_id || "—";
+
+    // 市场/时间轴（独立容错）
+    try {
     const idEl = $("#marketIdLabel");
     idEl.textContent = marketId;
     idEl.title = "原市场编号：" + marketId;
@@ -1854,7 +1909,10 @@
         if (segEl) segEl.innerHTML = barHtml;
       }
     }
+    } catch (e) { warnDomOnce('market.info', '[predict] render failed: market.info -> ' + (e && e.message ? e.message : e)); }
 
+    // 盘口（独立容错）
+    try {
     const yes = (s.orderbook && s.orderbook.yes) || {};
     const no = (s.orderbook && s.orderbook.no) || {};
     const yesBid = yes.best_bid || null, yesAsk = yes.best_ask || null, noBid = no.best_bid || null, noAsk = no.best_ask || null;
@@ -1864,7 +1922,6 @@
     const depthNo = noAsk ? noAsk.price * noAsk.size : 0;
     const spread = (yesBid && yesAsk) ? (yesAsk.price - yesBid.price) : null;
     $("#statDepth").textContent = s.orderbook ? ("价差 " + fmt(spread, 3) + " · YES " + fmt(depthYes, 1) + " / NO " + fmt(depthNo, 1)) : "—";
-    $("#statReason").textContent = ((s.skip_reason && s.skip_reason !== "NONE") ? ("[" + s.skip_reason + "] ") : "") + (s.last_reason || "—");
 
     const rows = $("#bookRows");
     if (rows) {
@@ -1875,6 +1932,7 @@
       if (noBid) items.push(["NO Bid", noBid.price, noBid.size]);
       if (rows) rows.innerHTML = items.length ? items.map((it) => '<div class="book-row"><span>' + it[0] + '</span><span>' + fmtPx(it[1]) + '</span><span>' + fmt(it[2], 2) + '</span></div>').join("") : '<div class="empty">盘口暂无数据</div>';
     }
+    } catch (e) { warnDomOnce('market.orderbook', '[predict] render failed: market.orderbook -> ' + (e && e.message ? e.message : e)); }
   }
 
   function statusRow(k, v, cls) {
@@ -1957,6 +2015,7 @@
     onResetHistoryPnlClick();
   }
   document.addEventListener('click', onResetHistoryPnlDelegated);
+
 
   function renderPositions(s) {
     const positions = Array.isArray(s.positions) ? s.positions : [];
@@ -2126,57 +2185,8 @@
     else html += '<div class="empty">暂无活跃持仓（历史记录见下方折叠）。</div>';
     html += '</div>';
 
-    if (history.length) {
-      html += '<details class="pos-history" style="margin-top:10px;"><summary class="dim" style="cursor:pointer;">历史仓位/结算记录（' + history.length + '）</summary>';
-      html += '<div class="table-wrap" style="margin-top:8px;overflow-x:auto;">'
-        + '<table class="compact" style="min-width:520px;table-layout:fixed;width:100%;">'
-        + '<colgroup><col style="width:38%"><col style="width:14%"><col style="width:24%"><col style="width:24%"></colgroup>'
-        + '<thead><tr><th>订单时间</th><th>方向</th><th class="num">投入资金</th><th class="num">净盈亏</th></tr></thead><tbody>';
-      history.slice(0, 30).forEach((pos) => {
-        const phase = String(pos.lifecycle_state || pos.state || "FLAT").toUpperCase();
-        const unresolved = isUnresolved(pos);
-        const net = Number(pos.net_pnl);
-        const rp = Number(pos.realized_pnl);
-        const cls = phase === "SETTLED" ? "green" : (phase === "MANUAL_CLOSED" ? "amber" : (unresolved ? "red" : (phase === "PENDING_SETTLEMENT" ? "blue" : "")));
-
-        const rawTs = pos.created_at ?? pos.entry_time ?? pos.opened_at ?? pos.open_time ?? pos.created_ts ?? pos.entry_ts ?? pos.market_start_ts ?? pos.end_ts ?? null;
-        const tsText = fmtTs(rawTs);
-
-        const outcome = String(pos.outcome || "").toUpperCase();
-        const dirText = outcome === "YES" ? "买涨" : (outcome === "NO" ? "买跌" : "--");
-
-        const qtyVal = (pos._qty !== null) ? pos._qty : null;
-        const avgVal = (pos._avg !== null) ? pos._avg : null;
-        const costVal = (pos._cost !== null) ? pos._cost : ((Number.isFinite(Number(avgVal)) && Number.isFinite(Number(qtyVal)) && Number(qtyVal) > 0) ? (Number(avgVal) * Number(qtyVal)) : null);
-        const investedText = Number.isFinite(Number(costVal)) ? (fmt(costVal, 4) + ' USDT') : '--';
-
-        let netText = "--";
-        let netTitle = "";
-        if (phase === "SETTLED" && Number.isFinite(net)) {
-          netText = (net >= 0 ? "+" : "") + fmt(net, 4) + ' USDT';
-        } else if (unresolved) {
-          netText = "--";
-          netTitle = "历史未回写（需人工确认），净盈亏未计入";
-        } else if (phase === "PENDING_SETTLEMENT") {
-          netText = "--";
-          netTitle = "待结算（轮询中），净盈亏未计入";
-        } else if (Number.isFinite(rp) && rp !== 0) {
-          netText = (rp >= 0 ? "+" : "") + fmt(rp, 4) + ' USDT';
-        }
-
-        html += '<tr>'
-          + '<td style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="' + esc(tsText) + '">' + esc(tsText) + '</td>'
-          + '<td>' + esc(dirText) + '</td>'
-          + '<td class="num" style="white-space:nowrap;">' + esc(investedText) + '</td>'
-          + '<td class="num ' + (Number.isFinite(net) && phase === "SETTLED" ? (net>=0?'green':'red') : '') + '" style="white-space:nowrap;" title="' + esc(netTitle) + '">' + esc(netText) + '</td>'
-          + '</tr>';
-      });
-      html += '</tbody></table></div></details>';
-    }
-
     const posSummary = $("#positionSummary");
     if (posSummary) {
-      // keep compact summary block in sync (some layouts use it)
       if (!activePos) {
         posSummary.innerHTML = '<div class="empty">当前无持仓</div>';
       } else {
@@ -2197,6 +2207,7 @@
       wrap.innerHTML = html;
     }
   }
+
   function renderKline(s) {
     const k = s.kline || {};
     const cfg = s.config || {};
@@ -2278,60 +2289,215 @@
   function renderOrders(s) {
     const orders = Array.isArray(s.orders) ? s.orders : [];
     const openCount = Array.isArray(s.open_orders) ? s.open_orders.length : orders.filter((o) => ["OPEN", "PENDING"].includes(String(o.status || "").toUpperCase())).length;
-    $("#orderSummary").textContent = orders.length + " 条 / 未成交 " + openCount;
+    const summaryEl = $("#orderSummary");
+    if (summaryEl) summaryEl.textContent = orders.length + " 条 / 未成交 " + openCount;
     const wrap = $("#ordersTableWrap");
+    if (wrap) { wrap.style.overflowX = "auto"; wrap.style.webkitOverflowScrolling = "touch"; }
     if (!orders.length) { if (wrap) wrap.innerHTML = '<div class="empty">暂无订单</div>'; return; }
 
-    // Collapse consecutive REJECTED rows with same market/side/outcome/purpose to avoid spam flooding real fills.
-    const display = [];
-    for (let idx = 0; idx < orders.length; idx++) {
-      const o = orders[idx];
-      const st = String(o.status || "").toUpperCase();
-      const prev = display.length ? display[display.length - 1] : null;
-      const sameReject = prev && prev._agg && st === "REJECTED"
-        && String(prev.market_id) === String(o.market_id)
-        && String(prev.side).toUpperCase() === String(o.side || "").toUpperCase()
-        && String(prev.outcome).toUpperCase() === String(o.outcome || "").toUpperCase()
-        && String(prev.purpose).toUpperCase() === String(o.purpose || "").toUpperCase();
-      if (sameReject) {
-        prev._count += 1;
-        prev._last_at = o.created_at || prev._last_at;
-        continue;
+    function pickPnl(o) {
+      const keys = ['realized_pnl', 'net_pnl', 'pnl_usdt', 'settled_pnl', 'pnl', 'profit_usdt'];
+      for (const k of keys) {
+        if (o && Object.prototype.hasOwnProperty.call(o, k)) {
+          const v = Number(o[k]);
+          if (Number.isFinite(v)) return { value: v, key: k, settled: true };
+        }
       }
-      if (st === "REJECTED") {
-        display.push({ ...o, _agg: true, _count: 1, _last_at: o.created_at });
-      } else {
-        display.push({ ...o, _agg: false, _count: 1 });
+      const nested = [o && o.settlement, o && o.result, o && o.settle, o && o.settlement_result];
+      for (const obj of nested) {
+        if (!obj || typeof obj !== 'object') continue;
+        for (const k of keys) {
+          if (Object.prototype.hasOwnProperty.call(obj, k)) {
+            const v = Number(obj[k]);
+            if (Number.isFinite(v)) return { value: v, key: k, settled: true };
+          }
+        }
       }
+      return { value: null, key: '', settled: false };
     }
 
-    let html = '<table><thead><tr><th title="订单时间（Asia/Shanghai, UTC+8）">时间 (BJT)</th><th>市场</th><th>方向</th><th>用途</th><th>状态</th><th class="num">价格</th><th class="num">数量</th><th class="num">实得 PnL</th><th>操作</th></tr></thead><tbody>';
-    display.forEach((o) => {
-      const st = String(o.status || "").toUpperCase();
-      const cancellable = ["OPEN", "PENDING"].includes(st);
-      const stCls = st === "FILLED" ? "green" : (["REJECTED", "CANCELLED", "EXPIRED", "INVALIDATED"].includes(st) ? "amber" : "blue");
-      const pnl = Number(o.realized_pnl || 0);
-      const timeText = formatBjtTime(o.created_at, "--:--:--");
-      const timeTitle = formatBjtDateTime(o.created_at, o.created_at ? String(o.created_at).trim() + " (BJT)" : "—");
-      const oid = esc(o.local_order_id || "");
-      const action = cancellable
-        ? '<button type="button" class="btn small cancel-one-btn" data-order-id="' + oid + '" data-market-id="' + esc(o.market_id || "") + '">撤单</button><div class="manual-error" data-cancel-error="' + oid + '"></div>'
-        : '<span class="muted">—</span>';
-      const statusText = (st === "REJECTED" && o._count > 1)
-        ? (esc(st) + ' <span class="dim">x' + o._count + '（已折叠）</span>')
-        : esc(st);
+    function pickQty(o) {
+      const keys = ['filled_qty', 'qty', 'size', 'shares', 'matched_qty', 'original_qty', 'total_qty'];
+      for (const k of keys) {
+        const n = Number(o && o[k]);
+        if (Number.isFinite(n) && n > 0) return n;
+      }
+      return null;
+    }
+
+    function pickEntryPrice(o, costVal, qtyVal) {
+      const keys = ['avg_fill_price', 'fill_price', 'avg_price', 'entry_price', 'price'];
+      for (const k of keys) {
+        const n = Number(o && o[k]);
+        if (Number.isFinite(n) && n > 0) return n;
+      }
+      if (Number.isFinite(Number(costVal)) && Number.isFinite(Number(qtyVal)) && Number(qtyVal) > 0) {
+        return Number(costVal) / Number(qtyVal);
+      }
+      return null;
+    }
+
+    function pickCost(o, entryPrice, qtyVal) {
+      const direct = [o && o.cost_usdt, o && o.total_cost, o && o._cost, o && o.invested_usdt, o && o.amount_usdt];
+      for (const v of direct) {
+        const n = Number(v);
+        if (Number.isFinite(n) && Math.abs(n) > 0) return n;
+      }
+      if (Number.isFinite(Number(entryPrice)) && Number.isFinite(Number(qtyVal)) && Number(qtyVal) > 0) {
+        return Number(entryPrice) * Number(qtyVal);
+      }
+      for (const v of direct) {
+        const n = Number(v);
+        if (Number.isFinite(n)) return n; // allow explicit 0
+      }
+      return null;
+    }
+
+    function fmtTimeShort(ts) {
+      const full = fmtTs(ts);
+      if (!full || full === '--') return '--';
+      // fmtTs returns zh-CN locale string; keep clear non-wrapping form. Try to compact.
+      const d = (function(){
+        if (ts === null || ts === undefined || ts === '') return null;
+        if (typeof ts === 'number') { const ms = ts < 1e12 ? ts * 1000 : ts; const x=new Date(ms); return isNaN(x.getTime())?null:x; }
+        const s = String(ts).trim();
+        if (/^-?\d+(\.\d+)?$/.test(s)) { const n=Number(s); if(!Number.isFinite(n)) return null; const ms=n<1e12?n*1000:n; const x=new Date(ms); return isNaN(x.getTime())?null:x; }
+        const x=new Date(s); return isNaN(x.getTime())?null:x;
+      })();
+      if (!d) return full;
+      const pad = (n) => String(n).padStart(2,'0');
+      return `${pad(d.getMonth()+1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    }
+
+    let html = '<table style="min-width:560px;table-layout:fixed;width:100%;">'
+      + '<colgroup>'
+      + '<col style="width:22%">'  // 时间
+      + '<col style="width:16%">'  // 方向/动作
+      + '<col style="width:16%">'  // 买入/成交价
+      + '<col style="width:20%">'  // 投入资金
+      + '<col style="width:26%">'  // 盈亏结果
+      + '</colgroup>'
+      + '<thead><tr><th>时间</th><th>方向</th><th class="num">买入/成交价</th><th class="num">投入资金</th><th class="num">盈亏结果</th></tr></thead><tbody>';
+
+    orders.slice(0, 50).forEach((o) => {
+      const rawTs = o.created_at ?? o.filled_at ?? o.updated_at ?? o.ts ?? o.time ?? o.timestamp ?? null;
+      const tsText = fmtTimeShort(rawTs);
+
+      const outcome = String(o.outcome || o.side_outcome || "").toUpperCase();
+      const side = String(o.side || o.order_side || '').toUpperCase();
+      const purpose = String(o.purpose || o.order_purpose || o.action || '').toUpperCase();
+
+      let actionLabel = '';
+      let actionCls = 'muted';
+      if (side === 'BUY' || purpose === 'ENTRY') {
+        actionLabel = '买入/开仓';
+        actionCls = '';
+      } else if (side === 'SELL' && purpose === 'TP') {
+        actionLabel = '卖出·止盈';
+        actionCls = 'green';
+      } else if (side === 'SELL' && purpose === 'STOP') {
+        actionLabel = '卖出·止损';
+        actionCls = 'amber';
+      } else if (side === 'SELL') {
+        actionLabel = '卖出/平仓';
+        actionCls = 'muted';
+      }
+
+      let dirHtml = '<span class="muted">--</span>';
+      if (outcome === 'YES') dirHtml = '<span class="pill green" style="min-width:44px;text-align:center;">买涨</span>';
+      if (outcome === 'NO') dirHtml = '<span class="pill red" style="min-width:44px;text-align:center;">买跌</span>';
+      if (actionLabel) {
+        dirHtml += '<div class="' + esc(actionCls) + '" style="font-size:10px;line-height:1.2;margin-top:3px;white-space:nowrap;">' + esc(actionLabel) + '</div>';
+      }
+
+      const qtyVal = pickQty(o);
+      const costVal0 = pickCost(o, null, qtyVal);
+      const entryPrice = pickEntryPrice(o, costVal0, qtyVal);
+      const costVal = pickCost(o, entryPrice, qtyVal);
+
+      const entryPriceText = Number.isFinite(Number(entryPrice)) ? fmt(Number(entryPrice), 3) : '--';
+      const investedText = Number.isFinite(Number(costVal)) ? (fmt(Number(costVal), 2) + ' USDT') : '--';
+      const priceHint = (side === 'SELL') ? '成交价' : '买入价';
+
+      const status = String(o.status || o.order_status || o.state || '').toUpperCase();
+      const unsettledByStatus = ['OPEN', 'PENDING', 'ACTIVE', 'UNSETTLED', 'PARTIALLY_FILLED', 'MATCHED', 'LIVE', 'SUBMITTED'].includes(status);
+      const settledByStatus = ['SETTLED', 'RESOLVED', 'CLOSED', 'FILLED_SETTLED'].includes(status);
+      const pnlInfo = pickPnl(o);
+      const pnl = pnlInfo.value;
+      const isFilledEntry = (purpose === 'ENTRY' && status === 'FILLED');
+      const filledQtyNum = Number(o.filled_qty ?? o.qty_filled ?? o.matched_qty ?? 0);
+      const isCancelledUnfilled = (status === 'CANCELLED' && (!Number.isFinite(filledQtyNum) || filledQtyNum <= 0))
+        || String(o.display_status || '').toUpperCase() === 'CANCELLED_UNFILLED';
+      const cancelledLabel = String(o.display_status_label || '????????');
+
+      // Settlement view enrichment (from engine snapshot) + best-effort expiry detection
+      const closeReason = String(o.close_reason || o.settlement_close_reason || '').toUpperCase();
+      const settlementPhase = String(o.settlement_phase || '').toUpperCase();
+      const settledAtRaw = o.settled_at ?? o.settledAt ?? null;
+      const hasSettledAt = !(settledAtRaw === null || settledAtRaw === undefined || settledAtRaw === '' || Number(settledAtRaw) === 0);
+      const hasOutcomeResult = !!(o.outcome_result || o.resolved_outcome || o.winning_outcome);
+      const explicitSettled = settledByStatus || settlementPhase === 'SETTLED' || hasSettledAt || (hasOutcomeResult && Number.isFinite(pnl));
+      const isExpiredUnresolved = closeReason === 'EXPIRED_UNRESOLVED' || (settlementPhase === 'PENDING_SETTLEMENT' && closeReason === 'EXPIRED_UNRESOLVED');
+
+      // Determine if market ended for this order (best-effort)
+      let marketEnded = false;
+      try {
+        const marketId = String(o.market_id || '');
+        const spList = Array.isArray(s.settlement && s.settlement.positions) ? s.settlement.positions : [];
+        const sp = spList.find((x) => String(x && x.market_id || '') === marketId);
+        const endTs = Number((sp && (sp.end_ts ?? sp.market_end_ts)) ?? (s.market && s.market.market_id === marketId ? s.market.end_ts : (s.market ? s.market.end_ts : null)));
+        const nowSec = Number(s.now || s.server_time_ts || (Date.now() / 1000));
+        if (Number.isFinite(endTs) && endTs > 0 && Number.isFinite(nowSec) && nowSec >= endTs - 0.001) {
+          marketEnded = true;
+        }
+      } catch (_) {}
+
+      let pnlHtml = '<span class="muted">--</span>';
+      if (isCancelledUnfilled) {
+        pnlHtml = '<span class="muted" style="font-weight:600;" title="' + esc(cancelledLabel) + '">' + esc(cancelledLabel) + '</span>';
+      } else if (Number.isFinite(pnl) && (pnl !== 0 || explicitSettled)) {
+        // 已拿到结算值（含 0 / 正 / 负，尤其到期全损负值）：直接显示
+        if (pnl === 0 && explicitSettled) {
+          pnlHtml = '<span class="muted" style="font-weight:600;" title="已结算（净盈亏为 0）">0.0000 USDT</span>';
+        } else {
+          const isProfit = pnl > 0;
+          const sign = isProfit ? '+' : '';
+          const cls = isProfit ? 'green' : 'red';
+          pnlHtml = '<span class="' + cls + '" style="font-weight:700;">' + sign + fmt(pnl, 4) + ' USDT</span>';
+        }
+      } else if (isFilledEntry && isExpiredUnresolved) {
+        // 已过期但未拿到官方结算回写
+        pnlHtml = '<span class="amber" style="font-weight:600;" title="已到期但未收到官方结算回写；等待官方结果或 SIM 兜底结算（不冒充已结算盈亏）">已到期·待回写</span>';
+      } else if (isFilledEntry && marketEnded && !explicitSettled) {
+        // 已过期未结算
+        pnlHtml = '<span class="muted" style="font-weight:600;" title="已到期但尚未拿到官方结算回写；等待官方结果或 SIM 兜底结算">待结算</span>';
+      } else if (isFilledEntry && !explicitSettled) {
+        // 当前周期未过期且未结算
+        pnlHtml = '<span class="muted" style="font-weight:600;" title="已成交开仓，等待平仓或官方结算回写">持仓中</span>';
+      } else if (Number.isFinite(pnl) && pnl === 0) {
+        if (settledByStatus) {
+          pnlHtml = '<span class="muted" style="font-weight:600;">0.0000 USDT</span>';
+        } else {
+          pnlHtml = '<span class="muted" style="font-weight:600;" title="已成交/待结算，等待官方结算回写">待结算</span>';
+        }
+      } else {
+        // No numeric pnl field
+        if (unsettledByStatus || !settledByStatus) {
+          pnlHtml = '<span class="muted" style="font-weight:600;" title="待结算/等待回写">待结算</span>';
+        } else {
+          pnlHtml = '<span class="muted">--</span>';
+        }
+      }
+
       html += '<tr>'
-        + '<td class="mono" title="' + esc(timeTitle) + '">' + esc(timeText) + '</td>'
-        + '<td title="' + esc(o.market_id) + '">' + esc(o.market_id) + '</td>'
-        + '<td>' + esc(o.side) + ' ' + esc(o.outcome) + '</td>'
-        + '<td>' + esc(o.purpose) + '</td>'
-        + '<td class="' + stCls + '">' + statusText + '</td>'
-        + '<td class="num">' + fmtPx(o.avg_fill_price || o.price) + '</td>'
-        + '<td class="num">' + fmt(o.qty, 2) + '</td>'
-        + '<td class="num ' + (pnl >= 0 ? "green" : "red") + '">' + (o.side === "SELL" ? (pnl >= 0 ? "+" : "") + fmt(pnl, 4) : "—") + '</td>'
-        + '<td>' + action + '</td>'
+        + '<td class="mono" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="' + esc(tsText) + '">' + esc(tsText) + '</td>'
+        + '<td style="white-space:nowrap;">' + dirHtml + '</td>'
+        + '<td class="num mono" style="white-space:nowrap;" title="' + esc(priceHint + ': ' + entryPriceText) + '">' + esc(entryPriceText) + '</td>'
+        + '<td class="num" style="white-space:nowrap;">' + esc(investedText) + '</td>'
+        + '<td class="num" style="white-space:nowrap;">' + pnlHtml + '</td>'
         + '</tr>';
     });
+
     html += '</tbody></table>';
     if (wrap) wrap.innerHTML = html; else warnDomOnce('dom:ordersTableWrap', '[predict] missing DOM #ordersTableWrap for innerHTML render');
     bindOrderCancelButtons();
@@ -2454,6 +2620,7 @@
   let statusLastFailToastAt = 0;
   let statusPollTimer = null;
   let statusFetchInFlight = null;
+  let lastGoodStatus = null;
 
   function scheduleStatusRefresh(delayMs) {
     if (statusPollTimer) clearTimeout(statusPollTimer);
@@ -2472,6 +2639,7 @@
       .then(async (res) => {
         if (!res.ok) throw new Error("HTTP " + res.status);
         const s = await res.json();
+        lastGoodStatus = s;
         setLastStatus(s);
         renderAll(s);
         if (s.config && (!configLoadedOnce || !configDirty)) {
@@ -2489,14 +2657,24 @@
         statusPollDelayMs = Math.max(2000, backoff);
         const now = Date.now();
         const isAbort = !!(err && err.name === "AbortError");
-        const msg = isAbort ? "状态获取超时" : ("状态获取失败：" + (err && err.message ? err.message : String(err)));
-        // throttle failure toast/logs to avoid restart/jitter spam
-        if (!configLoadErrorShown || (now - statusLastFailToastAt) > 15000) {
+        const rawMsg = String((err && err.message) ? err.message : err || "");
+        const isTransientNet = isAbort
+          || /failed to fetch|networkerror|err_connection_closed|err_connection_reset|err_internet_disconnected|load failed/i.test(rawMsg);
+        const msg = isAbort
+          ? "状态获取超时"
+          : (isTransientNet ? "连接瞬时中断（已自动重试）" : ("状态获取失败：" + rawMsg));
+        // 保留 lastGoodStatus：失败时不调用 renderAll()/不清空 DOM，避免顶卡回退到初始静态文案
+        // 降低刷屏：有 lastGoodStatus 的瞬时错误仅 warnDomOnce；首次无数据或长时间连续失败才 toast
+        const toastCooldownMs = lastGoodStatus ? 30000 : 15000;
+        const shouldToast = (!lastGoodStatus && (!configLoadErrorShown || (now - statusLastFailToastAt) > toastCooldownMs))
+          || (lastGoodStatus && !isTransientNet && (now - statusLastFailToastAt) > toastCooldownMs)
+          || (lastGoodStatus && statusFailCount >= 3 && (now - statusLastFailToastAt) > toastCooldownMs);
+        if (shouldToast) {
           configLoadErrorShown = true;
           statusLastFailToastAt = now;
           toast(msg + `（${Math.round(statusPollDelayMs / 1000)}s 后重试）`, true);
         }
-        warnDomOnce("status_fetch_fail", "[predict] " + msg);
+        warnDomOnce("status_fetch_fail", "[predict] " + msg + (rawMsg && rawMsg !== msg ? (" | raw=" + rawMsg) : ""));
         return null;
       })
       .finally(() => {
