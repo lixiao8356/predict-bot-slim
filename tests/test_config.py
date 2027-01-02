@@ -86,12 +86,17 @@ def test_strategy_defaults():
         "stair_win_policy": "RESET_ON_WIN",
         "max_order_usdt": 20.0,
         "settlement_grace_seconds": 30.0,
+        "sim_fallback_mode": "disabled",
+        "sim_fallback_after_grace_sec": 180.0,
+        "sim_fallback_unseen_sec": 30.0,
+        "auto_order_type": "DISCOUNT_LIMIT",
     }
     pub = cfg.public_dict()
     assert pub["effective_stop_minutes"] == 1.0
     assert pub["effective_stop_seconds"] == 60.0
     assert pub["timeframe_seconds"] == 300
     assert pub["stop_is_scaled_for_5m"] is True
+    assert pub["auto_order_type"] == "DISCOUNT_LIMIT"
 
 
 @pytest.mark.parametrize(

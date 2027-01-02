@@ -188,7 +188,7 @@ async def test_stale_pending_manual_request_is_cleared_without_changing_position
 
 def test_frontend_contains_distinct_settlement_labels():
     html = open('static/index.html', 'r', encoding='utf-8').read()
-    assert '历史未回写（需人工确认）' in html
+    assert '已结算（K线）' in html
     assert ('TP1_DONE' in html and ('历史兼容仓位' in html or '全仓已退出/结算' in html or '待结算' in html))
     assert ('持仓中' in html)
     assert ('已结算' in html)

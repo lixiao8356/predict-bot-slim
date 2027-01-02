@@ -56,6 +56,7 @@ class ConfigUpdate(BaseModel):
     max_daily_loss_usdt: float | None = None
     exit_mode: Literal["SPLIT", "FULL"] | None = None
     exit_policy: Literal["AUTO_TP_SL", "SETTLEMENT"] | None = None
+    auto_order_type: Literal["DISCOUNT_LIMIT", "MARKET"] | None = None
     entry_signal_mode: Literal["PRICE_ONLY", "HYBRID_AND", "PATTERN_ONLY"] | None = None
     pattern_up_enabled: bool | None = None
     pattern_down_enabled: bool | None = None
@@ -90,6 +91,7 @@ class ManualOrderRequest(BaseModel):
     price: float | None = None
     qty: float | None = None
     amount_usdt: float | None = None
+    order_type: Literal["LIMIT_MAKER", "MARKET_BUY"] | None = None
     post_only: bool = True
     allow_taker: bool = False
     price_offset_ticks: int = 0
@@ -191,6 +193,43 @@ def app_state_config_dict(request: Request) -> dict[str, Any]:
         return request.app.state.config_manager.status_dict()
     except Exception:
         return {}
+
+
+def _as_bool(value: Any, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    text = str(value).strip().lower()
+    if text in ("1", "true", "yes", "on"):
+        return True
+    if text in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
+def _cleanup_options_from_body(body: dict[str, Any]) -> dict[str, Any]:
+    opts: dict[str, Any] = {}
+    source = body.get("source")
+    if source is not None and str(source).strip() != "":
+        src = str(source).strip().upper()
+        if src in ("ALL", "*", "BOTH"):
+            opts["source"] = "ALL"
+        elif src in ("LIVE", "SIM"):
+            opts["source"] = src
+        else:
+            raise ValueError("source must be LIVE, SIM or ALL")
+    for key in (
+        "keep_days", "older_than_days", "start_ts", "end_ts",
+        "from_ts", "to_ts", "before_ts", "after_ts", "backup_dir", "reason",
+    ):
+        if key in body and body[key] is not None and body[key] != "":
+            opts[key] = body[key]
+    return opts
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     app_settings = settings or Settings.from_env()
 
@@ -324,19 +363,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             body = await request.json()
         except Exception:
             body = {}
-        confirm = bool(body.get("confirm") is True or str(body.get("confirm", "")).lower() in ("1","true","yes","on"))
+        if not isinstance(body, dict):
+            body = {}
+        confirm = _as_bool(body.get("confirm"), False)
         client_request_id = str(body.get("client_request_id") or "").strip()
         reason = str(body.get("reason") or "").strip()
-        cleanup = bool(body.get("cleanup") is True or str(body.get("cleanup", "")).lower() in ("1","true","yes","on"))
+        cleanup = _as_bool(body.get("cleanup"), False)
+        cleanup_dry_run = _as_bool(body.get("dry_run"), False)
+        try:
+            cleanup_opts = _cleanup_options_from_body(body)
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
         if not client_request_id:
             return JSONResponse({"ok": False, "error": "client_request_id is required"}, status_code=400)
         if not confirm:
             return JSONResponse({"ok": False, "error": "confirm=true is required"}, status_code=400)
         try:
-            result = await asyncio.to_thread(engine.reset_history_pnl, client_request_id=client_request_id, confirm=confirm, reason=reason)
+            reset_kwargs = {"client_request_id": client_request_id, "confirm": confirm, "reason": reason}
+            reset_backup_dir = cleanup_opts.get("backup_dir")
+            if reset_backup_dir:
+                reset_kwargs["backup_dir"] = reset_backup_dir
+            result = await asyncio.to_thread(engine.reset_history_pnl, **reset_kwargs)
             if cleanup and hasattr(engine, "cleanup_history_data"):
                 try:
-                    result["cleanup"] = await asyncio.to_thread(engine.cleanup_history_data)
+                    cleanup_opts.setdefault("reason", reason or "reset_with_cleanup")
+                    result["cleanup"] = await asyncio.to_thread(
+                        engine.cleanup_history_data,
+                        dry_run=cleanup_dry_run,
+                        **cleanup_opts,
+                    )
                 except Exception as cleanup_exc:
                     result["cleanup"] = {"ok": False, "error": f"{type(cleanup_exc).__name__}: {cleanup_exc}"}
             try:
@@ -352,7 +407,49 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 engine.record_log("error", "api", f"/api/history_pnl/reset failed: {type(exc).__name__}: {exc}", now)
             except Exception:
                 pass
-            return JSONResponse({"ok": False, "error": f"reset_failed:{type(exc).__name__}"}, status_code=500)
+            return JSONResponse({"ok": False, "error": f"reset_failed:{type(exc).__name__}: {exc}"}, status_code=500)
+
+    @app.post("/api/history_cleanup")
+    async def history_cleanup(request: Request) -> JSONResponse:
+        """Safe historical cleanup: dry-run by default; confirm+backup required for mutation."""
+        engine: TradingEngine = request.app.state.engine
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        dry_run = _as_bool(body.get("dry_run"), True)
+        confirm = _as_bool(body.get("confirm"), False)
+        try:
+            opts = _cleanup_options_from_body(body)
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        if (not dry_run) and (not confirm):
+            return JSONResponse({"ok": False, "error": "confirm=true is required when dry_run=false"}, status_code=400)
+        opts.setdefault("reason", str(body.get("reason") or "manual_cleanup"))
+        try:
+            result = await asyncio.to_thread(
+                engine.cleanup_history_data,
+                dry_run=dry_run,
+                **opts,
+            )
+            if not dry_run:
+                try:
+                    await asyncio.to_thread(engine.refresh_status_cache)
+                except Exception:
+                    pass
+            status_code = 200 if result.get("ok") else (500 if result.get("error") == "backup_failed" else 400)
+            return JSONResponse(result, status_code=status_code, headers={"Cache-Control": "no-store"})
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        except Exception as exc:
+            now = time.time()
+            try:
+                engine.record_log("error", "api", f"/api/history_cleanup failed: {type(exc).__name__}: {exc}", now)
+            except Exception:
+                pass
+            return JSONResponse({"ok": False, "error": f"cleanup_failed:{type(exc).__name__}: {exc}"}, status_code=500)
 
     @app.get("/api/health", include_in_schema=False)
     async def health(request: Request) -> dict[str, Any]:
@@ -454,6 +551,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             price=payload.price,
             qty=payload.qty,
             amount_usdt=payload.amount_usdt,
+            order_type=payload.order_type,
             post_only=payload.post_only,
             allow_taker=payload.allow_taker,
             price_offset_ticks=payload.price_offset_ticks,

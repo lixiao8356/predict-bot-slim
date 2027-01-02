@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>PREDICT.DIP 控制台</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231e3a5f'/%3E%3Ctext x='16' y='22' font-size='13' font-family='Arial' font-weight='700' fill='white' text-anchor='middle'%3EPD%3C/text%3E%3C/svg%3E" />
   <style>
     :root {
       --bg: #F6F7F9;
@@ -73,7 +74,7 @@
     .brand h1 { margin: 0; font-size: 20px; letter-spacing: .2px; color: var(--text); font-weight: 750; }
     .brand h1 span { color: var(--muted); font-weight: 650; }
     .brand-sub { margin-top: 4px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-    .pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: transparent; font-size: 11px; color: var(--muted); white-space: nowrap; }
+    .pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: transparent; font-size: 11px; color: var(--muted); white-space: nowrap; flex-shrink: 0; }
     .pill.ok { border-color: rgba(46,125,91,.2); color: var(--green); background: rgba(46,125,91,.04); }
     .pill.warn { border-color: rgba(183,121,31,.2); color: var(--amber); background: rgba(183,121,31,.04); }
     .pill.bad { border-color: rgba(196,92,92,.2); color: var(--red); background: rgba(196,92,92,.04); }
@@ -132,6 +133,14 @@
     .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: visible; min-width: 0; max-width: 100%; box-shadow: var(--shadow); }
     .market-head-meta { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
     .pill.bjt-pill { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+    .source-tabs { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+    .source-tab { border: 1px solid var(--line); background: var(--bg); color: var(--muted); border-radius: 999px; padding: 4px 10px; font-size: 11px; font-weight: 650; cursor: pointer; white-space: nowrap; }
+    .source-tab.active { border-color: rgba(16,185,129,.45); background: rgba(16,185,129,.12); color: var(--green); }
+    .source-tab[data-source-tab="SIM"].active { border-color: rgba(245,158,11,.45); background: rgba(245,158,11,.12); color: var(--amber); }
+    .source-badge { display: inline-block; font-size: 10px; font-weight: 650; line-height: 1.3; padding: 1px 6px; border-radius: 999px; white-space: nowrap; border: 1px solid transparent; }
+    .source-badge.live { background: rgba(16,185,129,.12); color: var(--green); border-color: rgba(16,185,129,.25); }
+    .source-badge.sim { background: rgba(245,158,11,.12); color: var(--amber); border-color: rgba(245,158,11,.25); }
+    .source-summary { font-size: 11px; }
     .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 14px; border-bottom: 1px solid var(--line); background: transparent; border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0; flex-wrap: wrap; min-width: 0; }
     .panel-head > * { min-width: 0; }
     .panel-head h2 { margin: 0; font-size: 13px; font-weight: 650; display: flex; align-items: center; gap: 7px; color: var(--text); min-width: 0; flex-wrap: wrap; line-height: 1.35; }
@@ -208,7 +217,9 @@
     .book-row:last-child { border-bottom: 0; }
 
     /* 规则表单：minmax(260px, 1fr) 自动换行，表单统一 2 列 */
-    .rules-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; align-items: start; min-width: 0; }
+    .rules-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; align-items: stretch; grid-auto-rows: auto; min-width: 0; }
+    .rules-grid > * { min-width: 0; }
+    #strategyConfigPanel { grid-column: 1 / -1; width: 100%; }
     .rule-card { background: transparent; border: 0; border-radius: 0; padding: 0; min-width: 0; }
     .rule-card h3 { margin: 0; font-size: 12px; font-weight: 650; display: flex; align-items: center; gap: 8px; color: var(--text); flex-wrap: wrap; }
     .rule-card h3 .tag { font-size: 10px; font-weight: 500; color: var(--dim); border: 0; padding: 0; white-space: nowrap; }
@@ -229,12 +240,9 @@
     }
     .field input:focus, .field select:focus { border-color: #8FA6C2; box-shadow: 0 0 0 2px rgba(30,58,95,.06); }
     .field input:disabled, .field select:disabled { opacity: .52; cursor: not-allowed; background: var(--soft-bg); }
-    .field.check { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; background: var(--soft-bg); border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; min-height: 32px; }
-    .field.check label { flex: 1 1 auto; min-width: 0; display: block; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .field.check input { flex: 0 0 auto; width: 15px; height: 15px; accent-color: var(--accent); }
-    .field.secondary-param { transition: opacity .15s ease; }
-    .field.secondary-param.weakened { opacity: .46; }
-    .field.secondary-param.weakened label { color: var(--dim); }
+    .field.check { flex-direction: row; align-items: flex-start; justify-content: space-between; gap: 8px; background: var(--soft-bg); border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; min-height: 32px; }
+    .field.check label { flex: 1 1 auto; min-width: 0; display: block; color: var(--text); white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.35; }
+    .field.check input { flex: 0 0 auto; width: 15px; height: 15px; margin-top: 2px; accent-color: var(--accent); }
     .hint-line { margin-top: 8px; padding: 0; border: 0; background: transparent; color: #708096; font-size: 10.5px; line-height: 1.5; overflow-wrap: anywhere; }
     .seg { display: inline-flex; border: 1px solid #243042; background: #0f1622; border-radius: 7px; padding: 2px; gap: 2px; }
     .seg button { border: 0; background: transparent; color: #8a98aa; padding: 5px 8px; border-radius: 5px; font-size: 10.5px; font-weight: 650; }
@@ -265,6 +273,15 @@
 
     /* 表格 */
     .table-wrap { overflow: auto; max-height: 290px; max-width: 100%; min-width: 0; }
+    .table-wrap.scroll-x { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    .trade-table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+    .trade-table th, .trade-table td { vertical-align: middle; }
+    .trade-table td.time-cell { white-space: nowrap; overflow: visible; text-overflow: clip; font-variant-numeric: tabular-nums; }
+    .trade-table td.amount-cell, .trade-table td.pnl-cell { white-space: nowrap; overflow: visible; text-overflow: clip; font-variant-numeric: tabular-nums; }
+    .trade-table td.source-cell { white-space: nowrap; overflow: visible; text-overflow: clip; padding-right: 8px; }
+    .trade-table.orders-table { min-width: 760px; }
+    .trade-table.settlement-table { min-width: 780px; }
+    .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
     table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
     th, td { padding: 7px 8px; text-align: left; border-bottom: 1px solid rgba(255,255,255,.055); white-space: nowrap; }
     th { color: var(--dim); font-weight: 600; font-size: 10px; text-transform: uppercase; letter-spacing: .5px; position: sticky; top: 0; background: var(--panel); }
@@ -292,8 +309,8 @@
     .status-list { display: flex; flex-direction: column; gap: 6px; }
     .status-row { display: flex; justify-content: space-between; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line-soft); background: transparent; border-radius: 0; font-size: 11.5px; min-width: 0; }
     .status-row:last-child { border-bottom: 0; }
-    .status-row .k { flex: 0 0 auto; color: var(--muted); }
-    .status-row .v { min-width: 0; font-family: var(--mono); text-align: right; overflow-wrap: anywhere; }
+    .status-row .k { flex: 0 0 auto; color: var(--muted); white-space: nowrap; }
+    .status-row .v { min-width: 0; font-family: var(--mono); text-align: right; overflow-wrap: anywhere; white-space: nowrap; }
     .toast { position: fixed; right: 16px; bottom: 16px; z-index: 50; max-width: 420px; background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-left: 4px solid var(--accent); border-radius: 10px; padding: 10px 12px; font-size: 12px; line-height: 1.5; box-shadow: var(--shadow); opacity: 0; transform: translateY(6px); transition: .18s ease; pointer-events: none; }
     .toast.show { opacity: 1; transform: translateY(0); }
     .toast.ok { border-left-color: var(--green); }
@@ -323,17 +340,10 @@
       .rules-grid { grid-template-columns: minmax(0, 1fr); }
     }
   
-    /* streak strategy / mode switch */
+    /* streak strategy */
     .strategy-summary-bar{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg2);margin-bottom:10px}
     .strategy-summary-main{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
     .strategy-summary-state{font-size:12px;color:var(--muted);white-space:nowrap}
-    .mode-switch{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
-    .mode-switch-btn{border:1px solid var(--line);background:var(--bg);color:var(--text);border-radius:10px;padding:10px 12px;text-align:left;cursor:pointer;display:flex;flex-direction:column;gap:2px;min-width:0}
-    .mode-switch-btn:hover{border-color:var(--line2)}
-    .mode-switch-btn.active{border-color:rgba(59,130,246,.55);box-shadow:0 0 0 2px rgba(59,130,246,.10);background:var(--bg2)}
-    .mode-switch-title{font-weight:650;font-size:13px}
-    .mode-switch-sub{font-size:11px;color:var(--muted);line-height:1.4}
-    .mode-switch-tag{display:inline-block;width:fit-content;font-size:10px;padding:1px 6px;border-radius:999px;background:rgba(16,185,129,.12);color:#059669;border:1px solid rgba(16,185,129,.25)}
     .streak-strategy-card{margin-bottom:10px}
     .streak-panel-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-bottom:8px}
     .streak-panel-title{font-weight:650;font-size:13px}
@@ -346,15 +356,13 @@
     .rule-badge.down{color:#dc2626;background:rgba(239,68,68,.08);border-color:rgba(239,68,68,.25)}
     .streak-actions{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px}
     .streak-realtime{font-size:12px;color:var(--muted)}
-    .traditional-filter-area.dimmed{opacity:.55;filter:grayscale(.1)}
-    .traditional-filter-area.dimmed .fields{pointer-events:none}
     .rule-inline{display:flex;flex-direction:column;gap:6px}
     .rule-inline-label{display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--muted);line-height:1.4}
     .rule-inline-label input{margin-top:2px}
     .rule-inline-control{display:flex;align-items:center;gap:8px;padding-left:24px}
     .rule-inline-control input{max-width:140px}
     .field-hint{font-size:11px;line-height:1.45;margin-top:4px}
-    @media (max-width: 800px){.mode-switch{grid-template-columns:1fr}.strategy-summary-state{white-space:normal}}
+    @media (max-width: 800px){.strategy-summary-state{white-space:normal}}
 
   
     .pos-block-head{display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:6px}
@@ -377,78 +385,424 @@
     .lifecycle-table.compact .cell-main,.lifecycle-table.compact .cell-sub,.lifecycle-table.compact .phase-text,.lifecycle-table.compact .settlement-key-text{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
     .table-more{display:flex;align-items:center;gap:10px;margin-top:8px}
 
+
+    /* ================================================================
+       Dashboard refactor (Hummingbot / Freqtrade style)
+       单行顶栏 / 5 格 KPI 条 / 双栏主区 / 右侧固定核心卡 + Tab
+       ================================================================ */
+    .wrap { padding: 10px 16px 28px; }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 4px 0 10px;
+      border-bottom: 1px solid var(--line);
+      flex-wrap: nowrap;
+      min-width: 0;
+    }
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: nowrap;
+      min-width: 0;
+      flex: 1 1 auto;
+      overflow: hidden;
+    }
+    .topbar-title {
+      font-size: 15px;
+      font-weight: 750;
+      letter-spacing: .2px;
+      white-space: nowrap;
+      margin: 0;
+      flex: 0 0 auto;
+    }
+    .topbar-title span { color: var(--muted); font-weight: 650; }
+    .topbar-left .brand-logo { width: 30px; height: 30px; border-radius: 7px; font-size: 11px; }
+    .topbar-left .pill { flex: 0 0 auto; }
+    .topbar-market, .topbar-countdown {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: var(--soft-bg);
+      font-size: 11px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+    .topbar-market { max-width: 220px; }
+    .topbar-countdown { color: var(--accent); font-weight: 700; flex: 0 0 auto; }
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      flex: 0 0 auto;
+      position: relative;
+    }
+    .topbar-action-wrap { position: relative; display: flex; align-items: center; gap: 6px; }
+    .topbar-actions .toggle-notice,
+    .topbar-actions .toggle-error {
+      position: absolute;
+      right: 0;
+      top: calc(100% + 5px);
+      z-index: 40;
+      min-height: 0;
+      max-width: 320px;
+      padding: 3px 8px;
+      border-radius: 7px;
+      border: 1px solid var(--line);
+      background: var(--panel);
+      box-shadow: var(--shadow);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      pointer-events: none;
+      text-align: right;
+    }
+    .topbar-actions .toggle-notice { opacity: 0; transform: translateY(-2px); }
+    .topbar-actions .toggle-notice.show { opacity: 1; transform: translateY(0); }
+    .topbar-actions .toggle-error:empty { display: none; }
+    .topbar-actions .btn, .topbar-actions .theme-toggle { white-space: nowrap; }
+    .topbar-actions .btn.start, .topbar-actions .btn.stop { min-width: 116px; padding: 6px 10px; }
+
+    /* 5 格紧凑 KPI 条 */
+    .top-status-bar {
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      margin: 10px 0 12px;
+      background: var(--panel);
+      overflow: hidden;
+    }
+    .status-card {
+      padding: 8px 11px 9px;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .status-card .label {
+      font-size: 10px;
+      line-height: 1.25;
+      margin-bottom: 3px;
+      white-space: nowrap;
+      overflow: visible;
+      text-overflow: clip;
+    }
+    .status-card .label .kpi-hint { color: var(--dim); font-weight: 400; letter-spacing: 0; }
+    .status-card .value {
+      font-size: 13px;
+      line-height: 1.35;
+      white-space: nowrap;
+      overflow: visible;
+      text-overflow: clip;
+    }
+    .status-card .sub {
+      margin-top: 2px;
+      font-size: 10px;
+      line-height: 1.35;
+      white-space: normal;
+      overflow: visible;
+      text-overflow: clip;
+      color: var(--muted);
+    }
+
+    /* 主区双栏：左 5 / 右 7（右侧表格更宽） */
+    .grid-main > .col-main { grid-column: span 5; }
+    .grid-main > .col-side { grid-column: span 7; }
+    .col-main, .col-side { gap: 12px; }
+
+    /* 时间轴 / 紧凑盘口 */
+    .timeline-meta { margin-bottom: 6px; align-items: flex-start; }
+    .timeline-meta .meta-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+    .market-head-meta { flex-wrap: nowrap; }
+    .kv-grid { gap: 6px; }
+    .kv { padding: 6px 8px; border-radius: 7px; }
+    .kv .k { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.25; min-height: 13px; }
+    .kv .v { white-space: nowrap; overflow: visible; text-overflow: clip; overflow-wrap: normal; font-size: 12px; }
+    #statDepth { white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
+    .book-details { margin-top: 4px; }
+    .book-details > summary {
+      white-space: normal;
+      overflow: visible;
+      text-overflow: clip;
+      padding: 5px 7px;
+      border: 1px dashed var(--line);
+      border-radius: 7px;
+      background: var(--soft-bg);
+    }
+    .book-details[open] > summary { margin-bottom: 5px; }
+
+    /* 右侧固定核心卡 + Tab */
+    .core-panel {
+      position: sticky;
+      top: 8px;
+      z-index: 12;
+      box-shadow: 0 2px 8px rgba(17,24,39,.06);
+    }
+    html[data-theme="dark"] .core-panel { box-shadow: 0 2px 10px rgba(0,0,0,.28); }
+    .core-panel .panel-body { padding: 10px 12px 11px; }
+    .core-cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 7px;
+      align-items: stretch;
+      grid-auto-rows: auto;
+      min-width: 0;
+    }
+    .core-cards > .core-card { min-width: 0; height: 100%; }
+    .ledger-inline-grid { margin-top: 10px; gap: 6px; align-items: stretch; grid-auto-rows: auto; }
+    .ledger-inline-grid .ledger-item { padding: 7px 8px; min-width: 0; }
+    .core-card {
+      min-width: 0;
+      padding: 7px 9px;
+      border: 1px solid var(--line-soft);
+      border-radius: 8px;
+      background: var(--soft-bg);
+    }
+    .core-card.core-wide { grid-column: auto; }
+    .core-card .k { font-size: 10px; color: var(--dim); line-height: 1.25; margin-bottom: 2px; white-space: normal; }
+    .core-card .v {
+      font-size: 13px;
+      font-weight: 750;
+      line-height: 1.35;
+      white-space: nowrap;
+      overflow: visible;
+      text-overflow: clip;
+      font-variant-numeric: tabular-nums;
+      overflow-wrap: normal;
+    }
+    .core-card .v.sm { font-size: 11px; }
+    #coreTodayPnl {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 1px;
+      white-space: normal;
+      font-size: 10.5px;
+      line-height: 1.35;
+    }
+    #coreTodayPnl span { white-space: nowrap; }
+    .core-card .sub { margin-top: 2px; font-size: 10px; color: var(--muted); line-height: 1.35; white-space: normal; }
+    .ledger-strip {
+      margin-top: 8px;
+      padding-top: 7px;
+      border-top: 1px dashed var(--line);
+    }
+    .ledger-head { display: flex; justify-content: space-between; gap: 8px; align-items: center; margin-bottom: 5px; font-size: 10px; color: var(--dim); }
+    .ledger-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+    .ledger-item { min-width: 0; padding: 5px 7px; border: 1px solid var(--line-soft); border-radius: 7px; background: var(--panel); }
+    .ledger-item .k { font-size: 9.5px; color: var(--dim); white-space: nowrap; overflow: visible; text-overflow: clip; }
+    .ledger-item .v { font-size: 11.5px; font-weight: 700; font-family: var(--mono); white-space: nowrap; overflow: visible; text-overflow: clip; font-variant-numeric: tabular-nums; }
+
+    .tabs-panel { min-width: 0; }
+    .tab-bar {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 0 12px;
+      border-bottom: 1px solid var(--line);
+      background: var(--panel-2);
+      overflow-x: auto;
+      overflow-y: hidden;
+    }
+    .tab-btn {
+      appearance: none;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 650;
+      padding: 9px 12px 8px;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .tab-btn:hover { color: var(--text); }
+    .tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); }
+    .tab-content { padding: 11px 12px 13px; }
+    .tab-pane { min-width: 0; }
+    .tab-pane.hidden { display: none !important; }
+    .tab-pane .panel { border: 0; box-shadow: none; border-radius: 0; background: transparent; }
+    .tab-pane .panel > .panel-head { padding: 0 0 8px 0; border-bottom: 0; }
+    .tab-pane .panel > .panel-body { padding: 0; }
+    .subpanel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+    .subpanel-head h3 { margin: 0; font-size: 12px; font-weight: 650; }
+    .subpanel-tools { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; justify-content: flex-end; }
+    .actives-tools { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 2px 0 8px; font-size: 11px; color: var(--muted); }
+    .actives-tools b { font-family: var(--mono); color: var(--text); font-weight: 700; white-space: nowrap; }
+
+    /* 独立折叠面板 */
+    details.fold-panel { margin-top: 0; }
+    details.fold-panel > summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      font-size: 13px;
+      font-weight: 650;
+      user-select: none;
+    }
+    details.fold-panel > summary::-webkit-details-marker { display: none; }
+    details.fold-panel > summary::before {
+      content: "▸";
+      color: var(--dim);
+      font-size: 11px;
+      margin-right: 2px;
+      flex: 0 0 auto;
+    }
+    details.fold-panel[open] > summary { border-bottom: 1px solid var(--line); }
+    details.fold-panel[open] > summary::before { content: "▾"; }
+    .fold-summary-main { display: inline-flex; align-items: center; gap: 7px; min-width: 0; flex: 1 1 auto; }
+    .fold-sub { color: var(--dim); font-size: 11px; font-weight: 400; white-space: normal; text-align: right; }
+    .fold-body { padding: 12px 14px 14px; }
+    details.fold-panel .rules-stack { gap: 10px; }
+    details.fold-panel .rule-panel { box-shadow: none; }
+
+    .maintenance-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .maintenance-box { border: 1px solid var(--line); border-radius: 9px; padding: 10px; background: var(--soft-bg); min-width: 0; }
+    .maint-title { font-size: 12px; font-weight: 700; margin-bottom: 7px; }
+    .maint-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-bottom: 7px; font-size: 11px; }
+    .maint-row label { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); white-space: nowrap; }
+    .maint-row select, .maint-row input[type="number"] { font-size: 11px; padding: 3px 5px; border: 1px solid var(--input-border); border-radius: 6px; background: var(--input-bg); color: var(--text); }
+    .maint-row input[type="number"] { width: 58px; }
+    .maint-row b { font-family: var(--mono); font-weight: 700; color: var(--text); white-space: nowrap; }
+
+    /* 表格：固定布局 + 横向滚动 + 禁止裁切 badge / 时间金额重叠 */
+    .table-wrap { overflow: auto; overflow-x: auto; max-height: 430px; }
+    .trade-table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+    .trade-table th, .trade-table td { vertical-align: middle; white-space: nowrap; overflow: visible; text-overflow: clip; }
+    .trade-table td.time-cell, .trade-table td.amount-cell, .trade-table td.pnl-cell, .trade-table td.source-cell { white-space: nowrap; overflow: visible; text-overflow: clip; font-variant-numeric: tabular-nums; }
+    .trade-table td.source-cell { padding-right: 12px; }
+    .source-badge { white-space: nowrap; overflow: visible; text-overflow: clip; }
+    .settlement-total-note { margin: 7px 0 0; padding: 6px 8px; border: 1px dashed var(--line); border-radius: 7px; background: var(--soft-bg); font-size: 10.5px; color: var(--muted); line-height: 1.45; }
+    .settlement-total-note b { font-family: var(--mono); color: var(--text); }
+    .ledger-table-wrap { margin-top: 10px; }
+    .ledger-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 5px; font-size: 11px; color: var(--muted); }
+    .ledger-table { width: 100%; min-width: 620px; table-layout: fixed; border-collapse: collapse; font-size: 11px; }
+    .ledger-table th, .ledger-table td { white-space: nowrap; overflow: visible; text-overflow: clip; vertical-align: middle; }
+    .row-live { background: rgba(46,125,91,.045); }
+    .row-sim { background: rgba(183,121,31,.06); }
+    html[data-theme="dark"] .row-live { background: rgba(107,199,154,.06); }
+    html[data-theme="dark"] .row-sim { background: rgba(226,180,106,.07); }
+
+    /* pos detail / history compact */
+    .pos-block .kv { background: transparent; border: 0; border-bottom: 1px solid var(--line-soft); border-radius: 0; padding: 5px 0; }
+    .pos-history-body { max-height: 360px; overflow: auto; }
+    .pos-history-row { display: grid; grid-template-columns: minmax(0, 1.5fr) 74px 64px 110px 120px; gap: 8px; align-items: center; font-size: 11px; padding: 5px 0; }
+    .pos-history-row > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pos-history-row .num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+    /* 诊断区 */
+    .diag-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; align-items: start; }
+    .diag-grid .panel-wide { grid-column: 1 / -1; }
+    .status-row .v { overflow-wrap: normal; word-break: normal; }
+
+    @media (max-width: 1320px) {
+      .topbar-market { max-width: 170px; }
+      .topbar-title { font-size: 14px; }
+      .topbar-actions .btn.start { min-width: 112px; }
+    }
+    @media (max-width: 1199px) {
+      .grid-main > .col-main, .grid-main > .col-side { grid-column: 1 / -1; }
+      .core-panel { position: static; }
+      .maintenance-grid { grid-template-columns: minmax(0, 1fr); }
+      .diag-grid { grid-template-columns: minmax(0, 1fr); }
+      .diag-grid .panel-wide { grid-column: auto; }
+      .topbar-title { display: none; }
+      .topbar-market { max-width: 145px; }
+      #statusRunning { font-size: 0; gap: 0; padding: 2px 7px; }
+      #statusRunning .dot { width: 7px; height: 7px; }
+      .topbar-actions { gap: 6px; }
+      .topbar-actions .btn { padding: 6px 9px; font-size: 11.5px; }
+      .topbar-actions .btn.start { min-width: 96px; }
+      #modeToggleBtn { max-width: 126px; overflow: hidden; text-overflow: ellipsis; }
+    }
+    @media (max-width: 900px) {
+      .topbar { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+      .topbar::-webkit-scrollbar { display: none; }
+      .topbar-left, .topbar-actions { flex: 0 0 auto; }
+      .topbar-actions { width: auto; justify-content: flex-end; flex-wrap: nowrap; }
+      .top-status-bar { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .core-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .core-card.core-wide { grid-column: 1 / -1; }
+    }
+    @media (max-width: 760px) {
+      .top-status-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .ledger-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .core-cards { grid-template-columns: minmax(0, 1fr); }
+      .core-card.core-wide { grid-column: auto; }
+      .pos-history-row { grid-template-columns: minmax(0, 1fr) 70px 110px; }
+      .pos-history-row .hide-sm { display: none; }
+    }
   </style>
 </head>
 <body>
 <div class="wrap">
-  <!-- 顶部标题 + 主开关 -->
+  <!-- 顶栏：单行；左侧 SIM/LIVE + 运行灯 + 市场 ID + 倒计时；右侧启停/主题/刷新/切实盘确认 -->
   <header class="topbar">
-    <div class="brand">
+    <div class="topbar-left">
       <div class="brand-logo">PD</div>
-      <div>
-        <h1>PREDICT<span>.DIP</span> 控制台</h1>
-        <div class="brand-sub">
-          <span class="pill" id="statusMode">DRY_RUN</span>
-          <span class="pill" id="statusExecMode" style="display:none"></span>
-          <span class="pill" id="statusSource">等待行情</span>
-          <span class="pill" id="statusRunning"><span class="dot"></span> 自动交易已停止</span>
-          <span class="pill" id="statusPhase">等待市场</span>
-          <span class="clock" id="serverClock" title="北京时间（Asia/Shanghai, UTC+8）">--:--:-- BJT</span>
-        </div>
-      </div>
+      <h1 class="topbar-title">PREDICT<span>.DIP</span></h1>
+      <span class="pill" id="statusMode">模拟 SIM</span>
+      <span class="pill" id="statusExecMode" style="display:none"></span>
+      <span class="pill" id="statusRunning"><span class="dot"></span> 自动交易已停止</span>
+      <span class="topbar-market mono" id="topMarketId" title="当前市场 ID">市场 —</span>
+      <span class="topbar-countdown mono" id="topCountdown" title="当前周期剩余时间">--:--</span>
     </div>
-    <div class="top-actions">
-      <div class="top-action-main">
-        <div style="display:flex;align-items:center;gap:8px;">
-          <span class="toggle-notice" id="toggleNotice" aria-live="polite"></span>
-          <button type="button" class="btn start" id="toggleBtn"><span class="btn-state" id="toggleBtnLabel">启动自动交易</span></button>
-        </div>
+    <div class="topbar-actions">
+      <div class="topbar-action-wrap">
+        <span class="toggle-notice" id="toggleNotice" aria-live="polite"></span>
+        <button type="button" class="btn start" id="toggleBtn"><span class="btn-state" id="toggleBtnLabel">启动自动交易</span></button>
         <div class="toggle-error" id="toggleError"></div>
-      </div>
-      <div class="top-action-main" id="modeActionWrap">
-        <div style="display:flex;align-items:center;gap:8px;">
-          <span class="toggle-notice" id="modeNotice" aria-live="polite"></span>
-          <button type="button" class="btn small" id="modeToggleBtn" title="切换模拟/真实交易（仅切换执行通道，行情始终真实）">切换到真实交易</button>
-        </div>
-        <div class="toggle-error" id="modeError"></div>
       </div>
       <button type="button" class="theme-toggle" id="themeToggleBtn" title="切换浅色/深空灰主题">深空灰</button>
       <button type="button" class="btn small" id="refreshBtn">刷新状态</button>
+      <div class="topbar-action-wrap" id="modeActionWrap">
+        <span class="toggle-notice" id="modeNotice" aria-live="polite"></span>
+        <button type="button" class="btn small" id="modeToggleBtn" title="切换模拟/真实交易（仅切换执行通道，行情始终真实；切实盘需二次确认）">切实盘</button>
+        <div class="toggle-error" id="modeError"></div>
+      </div>
     </div>
   </header>
 
-  <!-- 顶部状态条：周期 / 布林中轨相对位置 / 资金管理 / 冷却 / 熔断 -->
-  <section class="top-status-bar" id="topStatusBar" aria-label="顶部状态条">
+  <!-- 5 格 KPI 紧凑条：周期 / STAIR 档位·倍率 / 冷却 / 日内熔断 / 执行方式 -->
+  <section class="top-status-bar" id="topStatusBar" aria-label="核心 KPI 状态条">
     <div class="status-card" id="statusTimeframeCard">
-      <div class="label">周期 / Timeframe</div>
+      <div class="label">周期 <span class="kpi-hint">/ Timeframe</span></div>
       <div class="value" id="statusTimeframe">5m</div>
       <div class="sub" id="statusTimeframeSub">有效止损窗 —</div>
     </div>
-    <div class="status-card neutral" id="statusBollCard">
-      <div class="label">布林中轨相对位置</div>
-      <div class="value" id="statusBoll">布林过滤：已关闭</div>
-      <div class="sub" id="statusBollSub">未启用布林过滤；如需方向过滤请开启布林带</div>
-    </div>
     <div class="status-card" id="statusMoneyCard">
-      <div class="label">资金管理 / 档位 / 下单金额</div>
-      <div class="value" id="statusMoney">FLAT · 档位 1 · — USDT</div>
+      <div class="label">STAIR 档位 / 金额</div>
+      <div class="value" id="statusMoney">FLAT · —</div>
       <div class="sub" id="statusMoneySub">固定金额模式</div>
     </div>
     <div class="status-card" id="statusCooldownCard">
-      <div class="label">冷却提示</div>
+      <div class="label">冷却</div>
       <div class="value" id="statusCooldown">冷却：无</div>
-      <div class="sub" id="statusCooldownSub">拒单 / 份额不足 120s 冷却均不会推进楼梯档位</div>
+      <div class="sub" id="statusCooldownSub">拒单 / 份额不足冷却不推进档位</div>
     </div>
     <div class="status-card" id="statusBreakerCard">
-      <div class="label">日内熔断 / 风险</div>
-      <div class="value" id="statusBreaker">熔断：正常</div>
-      <div class="sub" id="statusBreakerSub">当日PnL 0.0000 / 上限 -20.00 USDT</div>
+      <div class="label">日内熔断</div>
+      <div class="value" id="statusBreaker">正常</div>
+      <div class="sub" id="statusBreakerSub">当日 PnL — / 上限 —</div>
+    </div>
+    <div class="status-card neutral" id="statusExecCard">
+      <div class="label">执行方式</div>
+      <div class="value" id="statusOrderType">—</div>
+      <div class="sub" id="statusOrderTypeSub">—</div>
     </div>
   </section>
 
+  <!-- 主区双栏：左栏 时间轴 + 紧凑买卖盘 + 手工交易；右栏 固定 5 核心卡 + Tab -->
   <div class="grid-main">
     <div class="col col-main">
-      <!-- 市场 / 时间轴 / 盘口 -->
       <section class="panel" id="marketPanel">
         <div class="panel-head">
           <h2><span class="ico">◉</span> 当前市场与时间轴</h2>
@@ -460,28 +814,40 @@
         <div class="panel-body">
           <div class="timeline-meta">
             <span id="marketTitle">等待市场数据…</span>
-            <span id="timelineText">—</span>
+            <span class="meta-pills">
+              <span class="pill" id="statusSource">等待行情</span>
+              <span class="pill" id="statusPhase">等待市场</span>
+              <span class="clock" id="serverClock" title="北京时间（Asia/Shanghai, UTC+8）">--:--:-- BJT</span>
+            </span>
           </div>
           <div class="timeline-track" id="timelineSegments"></div>
-          <div style="height:10px"></div>
+          <div style="height:7px"></div>
+          <div class="muted mono" id="timelineText" style="font-size:10.5px;">—</div>
+        </div>
+      </section>
+
+      <section class="panel" id="orderbookPanel">
+        <div class="panel-head">
+          <h2><span class="ico">▦</span> 紧凑买卖盘</h2>
+          <span class="muted" id="orderbookSummary" style="font-size:11px;">YES / NO 最优买卖价</span>
+        </div>
+        <div class="panel-body">
           <div class="kv-grid" id="marketStats">
             <div class="kv"><div class="k">YES 买一 / 卖一</div><div class="v" id="statYes">—</div></div>
             <div class="kv"><div class="k">NO 买一 / 卖一</div><div class="v" id="statNo">—</div></div>
             <div class="kv"><div class="k">价差 / 深度</div><div class="v" id="statDepth">—</div></div>
           </div>
-          <div style="height:6px"></div>
-          <details class="book-details" id="bookDetails" open>
-            <summary>盘口明细（Bid / Ask，点击折叠 / 展开）</summary>
+          <details class="book-details" id="bookDetails">
+            <summary>盘口明细（Bid / Ask，默认折叠，点击展开）</summary>
             <div class="book-row book-head"><span class="muted">方向</span><span class="muted">价格</span><span class="muted">数量</span></div>
             <div id="bookRows"></div>
           </details>
         </div>
       </section>
 
-      <!-- 手工交易：靠近市场区 -->
-      <section class="panel" id="manualPanel">
+<section class="panel" id="manualPanel">
         <div class="panel-head">
-          <h2><span class="ico">✋</span> 手工交易 <span class="tag muted">client_request_id 幂等 + 每市场短互斥</span></h2>
+          <h2><span class="ico">✋</span> 手工交易 <span class="tag muted">幂等防重 + 每市场短互斥</span></h2>
           <span class="pill" id="manualMarketPill">当前市场 —</span>
         </div>
         <div class="panel-body">
@@ -493,6 +859,13 @@
             <div class="mono muted" id="manualCooldownHint">冷却：无</div>
           </div>
           <div class="manual-fields">
+            <div class="field">
+              <label for="manualOrderType">执行方式</label>
+              <select id="manualOrderType">
+                <option value="LIMIT_MAKER">限价 Maker（Post-Only）</option>
+                <option value="MARKET_BUY">市价买入（按卖一立即吃单）</option>
+              </select>
+            </div>
             <div class="field">
               <label for="manualOutcome">方向</label>
               <select id="manualOutcome">
@@ -533,7 +906,7 @@
                 <div id="manualExecModeHint" class="tag green" style="display:inline-block;">Post-Only（默认）</div>
               </div>
             </div>
-            <div id="manualTakerWarn" class="save-feedback error" style="display:none;margin-top:6px;">⚠ 已开启吃单模式：将以 <code>isPostOnly=false</code> 提交，可能立即成交；价格受滑点上限约束。</div>
+            <div id="manualTakerWarn" class="save-feedback error" style="display:none;margin-top:6px;">⚠ 即将以 <code>isPostOnly=false</code> 吃单提交，可能立即成交；价格受滑点上限与风控预算约束。</div>
           </details>
           <div class="manual-actions">
             <div class="manual-action-col">
@@ -545,363 +918,438 @@
               <div class="manual-error" id="manualCloseError" role="alert"></div>
             </div>
           </div>
-          <div class="manual-tip">每次提交自动生成 <code>client_request_id</code>，800ms 防抖防误触；错误提示紧贴按钮下方。</div>
+          <div class="manual-tip">每次提交自动生成幂等请求号，800ms 防抖防误触；错误提示紧贴按钮下方。</div>
         </div>
       </section>
 
-      <!-- 策略规则与参数热更新：3 张独立卡片，独立保存/未保存标记 -->
-      <form id="configForm" autocomplete="off" class="rules-stack">
-        <section class="panel rule-panel" id="entryFilterCard" data-save-group="entry_filter">
-          <div class="panel-head">
-            <h2><span class="ico">⎇</span> 入场过滤与方向策略 <span class="tag muted">方向策略 / K线形态 / 布林</span></h2>
-            <div class="card-save">
-              <span class="save-state" data-save-state="entry_filter">已同步</span>
-              <button type="button" class="btn small primary config-save-btn" data-save-group="entry_filter">保存本组</button>
+      <!-- 策略配置：独立折叠面板；方向策略 / 入场条件与资金管理 / 出场上下分层 -->
+
+      <!-- 低频危险操作：独立折叠面板；清理/重置默认安全、强制备份 -->
+      <details class="panel fold-panel" id="maintenancePanel">
+        <summary>
+          <span class="fold-summary-main">历史清理 / 重置基线 <span class="tag muted" style="font-size:10.5px;font-weight:400;">低频操作 · 默认 dry-run · 变更前强制备份</span></span>
+          <span class="fold-sub">不会删除活跃持仓 / 订单 / 账本 / 日统计 / 基线</span>
+        </summary>
+        <div class="fold-body">
+          <div class="maintenance-grid">
+            <div class="maintenance-box">
+              <div class="maint-title">历史清理（过期结算展示记录）</div>
+              <div class="maint-row">
+                <label>来源
+                  <select id="cleanupSource" aria-label="清理来源">
+                    <option value="ALL">全部来源</option>
+                    <option value="LIVE">仅实盘 LIVE</option>
+                    <option value="SIM">仅模拟 SIM</option>
+                  </select>
+                </label>
+                <label>早于
+                  <input id="cleanupKeepDays" type="number" min="0" step="1" value="7" aria-label="保留天数" />
+                  天
+                </label>
+                <button type="button" class="btn small" id="cleanupPreviewBtn">dry-run 预览</button>
+                <button type="button" class="btn small" id="cleanupHistoryBtn">清理过期历史</button>
+              </div>
+              <div class="dim" style="font-size:10.5px;line-height:1.45;">仅删除匹配来源/时间且早于保留期的已结算/过期未结算展示行；保留活跃持仓、未成交订单、订单、结算账本、日统计与重置基线；清理后 STAIR 复位第 1 档（不改变今日盈亏）。</div>
+            </div>
+            <div class="maintenance-box">
+              <div class="maint-title">历史盈亏基线重置</div>
+              <div class="maint-row">
+                <span>当前历史累计（总计） <b id="historyBaselineValue">--</b></span>
+                <span>重置时间 <b id="historyResetAt">未重置</b></span>
+                <button type="button" class="btn small danger" id="resetHistoryPnlBtn">重置历史盈亏基线</button>
+              </div>
+              <div class="dim" style="font-size:10.5px;line-height:1.45;">仅更新历史累计盈亏显示基线，不删订单 / 成交 / 结算账本 / 日统计；今日 LIVE/SIM 盈亏保持不变；执行前先生成时间戳备份，失败则中止；重置后 STAIR 复位第 1 档。</div>
             </div>
           </div>
-          <div class="panel-body">
-            <!-- 当前生效策略总览条 -->
-            <div class="strategy-summary-bar" id="strategySummaryBar">
-              <div class="strategy-summary-main">
-                <span class="badge" id="activeStrategyBadge">当前生效：传统条件过滤</span>
-                <span class="dim" id="activeStrategyDesc">按下方 K 线 / 形态 / 布林条件决定买涨或买跌</span>
-              </div>
-              <div class="strategy-summary-state mono" id="streakStatusLine" style="white-space:normal;overflow-wrap:anywhere;word-break:break-word;line-height:1.5;">K线连续：— ｜ 覆写状态：— ｜ 目标方向：— ｜ 锚定时间：— ｜ 跳过码：—</div>
-            </div>
+          <div id="cleanupResult" class="dim" style="font-size:11px;min-height:14px;margin-top:7px;"></div>
+        </div>
+      </details>
+    </div>
 
-            <!-- 主策略模式切换（独立于 30 个 data-key） -->
-            <div class="mode-switch" id="strategyModeSwitch" aria-label="主策略模式切换">
-              <button type="button" class="mode-switch-btn" data-strategy-mode="STREAK" id="modeBtnStreak">
-                <span class="mode-switch-title">模式 A：连向反转策略</span>
-                <span class="mode-switch-tag">推荐</span>
-                <span class="mode-switch-sub">按上一期已结算连向自动决定买涨/买跌</span>
-              </button>
-              <button type="button" class="mode-switch-btn" data-strategy-mode="TRADITIONAL" id="modeBtnTraditional">
-                <span class="mode-switch-title">模式 B：传统条件过滤</span>
-                <span class="mode-switch-sub">按 K 线 / 形态 / 布林条件过滤后入场</span>
-              </button>
+    <div class="col col-side">
+      <!-- 右栏顶部固定 5 项核心卡 + 分来源账本字段 -->
+      <section class="panel core-panel" id="corePanel">
+        <div class="panel-head">
+          <h2><span class="ico">◆</span> 核心指标 <span class="tag muted">5 项核心字段</span></h2>
+          <span class="muted" id="coreUpdated" style="font-size:10.5px;">—</span>
+        </div>
+        <div class="panel-body">
+          <div class="core-cards" id="coreCards">
+            <div class="core-card"><div class="k">当前投入</div><div class="v mono" id="coreInvested">0.0000 USDT</div><div class="sub">仅活跃仓位，排除已结算历史</div></div>
+            <div class="core-card"><div class="k">开仓价格</div><div class="v mono" id="coreEntryPrice">--</div><div class="sub" id="coreEntryPriceSub">持仓均价 / 兜底成本</div></div>
+            <div class="core-card"><div class="k">方向（买涨/买跌）</div><div class="v" id="coreDirection">--</div><div class="sub">YES / NO</div></div>
+            <div class="core-card"><div class="k">当期最终盈亏</div><div class="v mono" id="coreFinalPnl">--</div><div class="sub">未结算显示持仓中 / 待结算</div></div>
+                        <div class="core-card core-wide">
+              <div class="k">今日 LIVE / SIM 盈亏</div>
+              <div class="v sm mono" id="coreTodayPnl">LIVE -- / SIM --</div>
+              <div class="sub">按来源分账本字段（非结算表 net_pnl 求和）</div>
+              <div class="ledger-grid ledger-inline-grid">
+                <div class="ledger-item"><div class="k">LIVE 今日已实现盈亏</div><div class="v" id="coreLiveToday">--</div></div>
+                <div class="ledger-item"><div class="k">LIVE 累计已实现盈亏</div><div class="v" id="coreLiveTotal">--</div></div>
+                <div class="ledger-item"><div class="k">SIM 今日已实现盈亏</div><div class="v" id="coreSimToday">--</div></div>
+                <div class="ledger-item"><div class="k">SIM 累计已实现盈亏</div><div class="v" id="coreSimTotal">--</div></div>
+              </div>
             </div>
+          </div>
+        </div>
+      </section>
 
-            <!-- 模式 A：连向反转策略（独立 sidecar 配置） -->
-            <div class="rule-card streak-strategy-card" id="streakStrategyPanel" style="display:none">
-              <div class="streak-panel-head">
-                <div>
-                  <div class="streak-panel-title">连向反转策略（推荐） <span class="tag">独立配置 · 不占用 30 个策略字段</span></div>
-                  <div class="dim streak-panel-sub">按“上一期已结算结果”的连续方向决定下一期动作；无历史记录时安全跳过并记录原因。</div>
-                </div>
-                <label class="streak-enable">
-                  <input type="checkbox" id="streak_strategy_enabled" />
-                  <span>启用连向反转策略</span>
-                </label>
-              </div>
-              <div class="streak-rules-row" aria-label="连向规则摘要">
-                <span class="rule-badge down">1~2连阳 → 买跌</span>
-                <span class="rule-badge up">1~2连阴 → 买涨</span>
-                <span class="rule-badge down">≥3连阳 → 买跌</span>
-                <span class="rule-badge up">≥3连阴 → 买涨</span>
-              </div>
-              <div class="fields streak-fields">
-                <div class="field">
-                  <label for="streak_discount_ticks">折价偏移（tick） <span class="key">discount_ticks</span></label>
-                  <input type="number" id="streak_discount_ticks" min="0" max="100" step="1" value="0" />
-                  <div class="dim field-hint">在目标方向卖一价基础上再往下压 N 个 tick 挂单。</div>
-                </div>
-                <div class="field">
-                  <label for="streak_max_entry_price_cap">最高买入价上限（可选） <span class="key">max_entry_price_cap</span></label>
-                  <input type="number" id="streak_max_entry_price_cap" min="0.01" max="0.99" step="0.001" placeholder="留空=不额外限制" />
-                  <div class="dim field-hint">超过该价格则本期跳过；留空仅按折价/盘口计算。</div>
-                </div>
-                <div class="field check">
-                  <label for="streak_double_take_profit">翻倍止盈（double_take_profit）</label>
-                  <input type="checkbox" id="streak_double_take_profit" checked />
-                  <div class="dim field-hint">触发价 = min(0.99, 按 tick 向下对齐(均价×2))。</div>
-                </div>
-                <div class="field check">
-                  <label for="streak_settlement_fallback">到期自然结算兜底（settlement_fallback）</label>
-                  <input type="checkbox" id="streak_settlement_fallback" checked />
-                  <div class="dim field-hint">未触发离场则进入 PENDING_SETTLEMENT，按结果幂等更新连向。</div>
+      <section class="panel tabs-panel" id="positionsTabsPanel">
+        <div class="panel-head" style="padding-bottom:8px;">
+          <h2><span class="ico">▤</span> 仓位与记录</h2>
+          <span class="muted" id="settlementSummary" style="font-size:10.5px;">—</span>
+        </div>
+        <div class="tab-bar" role="tablist" aria-label="仓位与记录视图">
+          <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab-target="active" id="tabBtnActive">活跃仓位</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab-target="orders" id="tabBtnOrders">交易记录</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab-target="settlement" id="tabBtnSettlement">结算持仓与账本</button>
+        </div>
+        <div class="panel-body tab-content">
+          <div class="tab-pane" id="tab-active" data-tab-pane="active">
+            <div class="subpanel-head">
+              <h3>当期/最新活跃仓位</h3>
+              <span class="dim" id="activePositionHint" style="font-size:10.5px;">当前市场优先</span>
+            </div>
+            <div class="muted" style="padding:0 0 6px 0;font-size:10.5px;">模拟结算价 / 参考图（参考） <span class="mono">SIM_EST / EST_REF</span></div>
+            <div id="positionPanel">
+              <div class="status-list" id="positionSummary"><div class="empty">当前无持仓</div></div>
+              <div id="positionPanelBody"><div class="empty">暂无活跃持仓</div></div>
+            </div>
+          </div>
+
+          <div class="tab-pane hidden" id="tab-orders" data-tab-pane="orders">
+            <div id="ordersPanel">
+              <div class="subpanel-head">
+                <h3>交易记录 <span class="muted" id="orderSummary" style="font-weight:400;font-size:10.5px;">0 条</span></h3>
+                <div class="subpanel-tools">
+                  <span class="muted source-summary" id="orderSourceSummary">实盘 0 ｜ 模拟 0</span>
+                  <select id="tradeStatusFilter" aria-label="交易状态筛选" style="font-size:11px;padding:3px 6px;">
+                    <option value="ALL">全部状态</option>
+                    <option value="OPEN">持仓中 / 待结算</option>
+                    <option value="SETTLED">已结算</option>
+                    <option value="CANCELLED">已撤单</option>
+                  </select>
+                  <button type="button" class="btn small danger" id="cancelAllBtn">全部撤单</button>
                 </div>
               </div>
-              <div class="streak-actions">
-                <div class="streak-realtime" id="streakRealtimeLine">实时：连向 <span class="mono" id="streakRealtimeCount">0</span> ｜ 上期 <span id="streakRealtimeLast">—</span> ｜ 下期预判 <span id="streakRealtimeNext">—</span></div>
+              <div class="save-feedback" id="cancelAllFeedback" style="margin-top:0;margin-bottom:6px;"></div>
+              <div class="source-tabs" data-source-group="orders">
+                <button type="button" class="source-tab active" data-source-tab="LIVE" data-source-group="orders">实盘 LIVE</button>
+                <button type="button" class="source-tab" data-source-tab="SIM" data-source-group="orders">模拟 SIM</button>
+                <button type="button" class="source-tab" data-source-tab="ALL" data-source-group="orders">全部</button>
+              </div>
+              <div class="table-wrap scroll-x" id="ordersTableWrap" style="overflow-x:auto;"><div class="empty">暂无交易记录</div></div>
+            </div>
+          </div>
+
+          <div class="tab-pane hidden" id="tab-settlement" data-tab-pane="settlement">
+            <div id="settlementPositionsPanel">
+              <div class="subpanel-head">
+                <h3>结算持仓与账本（分来源）</h3>
+                <span class="muted source-summary" id="settlementSourceSummary">实盘 0 ｜ 模拟 0</span>
+              </div>
+              <div class="source-tabs" data-source-group="settlement">
+                <button type="button" class="source-tab active" data-source-tab="LIVE" data-source-group="settlement">实盘 LIVE</button>
+                <button type="button" class="source-tab" data-source-tab="SIM" data-source-group="settlement">模拟 SIM</button>
+                <button type="button" class="source-tab" data-source-tab="ALL" data-source-group="settlement">全部</button>
+              </div>
+              <div class="table-wrap scroll-x" id="settlementPositionsTableWrap" style="overflow-x:auto;"><div class="empty">暂无结算持仓</div></div>
+              <div class="settlement-total-note" id="settlementTableTotal">表内已结算合计（仅参考）：-- · 仅为当前筛选表格行求和，不是后端账本基线；账本盈亏以下方字段/账本为准。</div>
+              <div class="ledger-table-wrap">
+                <div class="ledger-title"><span>结算账本（最近记录，分来源）</span><span id="settlementLedgerSummary" class="mono">—</span></div>
+                <div class="table-wrap scroll-x" id="settlementLedgerWrap" style="overflow-x:auto;"><div class="empty">暂无账本记录</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+  <details class="panel fold-panel" id="strategyConfigPanel">
+        <summary>
+          <span class="fold-summary-main">策略配置 <span class="tag muted" style="font-size:10.5px;font-weight:400;">方向策略 / 入场条件与资金管理 / 出场与结算 · 30 字段契约</span></span>
+          <span class="fold-sub">点击展开编辑与保存</span>
+        </summary>
+        <div class="fold-body">
+    <form id="configForm" autocomplete="off" class="rules-stack">
+            <section class="panel rule-panel" id="entryFilterCard" data-save-group="entry_filter">
+              <div class="panel-head">
+                <h2><span class="ico">⎇</span> 入场方向策略 <span class="tag muted">连向反转策略</span></h2>
                 <div class="card-save">
-                  <span class="save-state" id="streakSaveState">已同步</span>
-                  <button type="button" class="btn small primary" id="saveStreakStrategyBtn">保存方向策略</button>
+                  <span class="save-state" data-save-state="entry_filter">已同步</span>
+                  <button type="button" class="btn small primary config-save-btn" data-save-group="entry_filter">保存本组</button>
                 </div>
               </div>
-              <div class="save-feedback" id="streakSaveFeedback"></div>
-            </div>
-
-            <div class="fold-note" id="traditionalConflictNote" style="display:none;">当前已启用【连向反转策略】，下方 K 线/形态/布林条件已暂停生效，避免规则冲突。你仍可查看/保存这些参数，但自动交易开仓方向与入场价由上方连向策略接管。</div>
-
-            <!-- 模式 B：传统条件过滤（保留全部 30-key 中的过滤字段） -->
-            <div id="traditionalFilterArea" class="traditional-filter-area">
-              <div class="rule-card" style="margin-bottom:0">
-                <div class="rule-card-title">传统条件过滤（K线 / 形态 / 布林） <span class="dim">仅在模式 B 生效；“保存本组”仅保存这 30 个策略字段</span></div>
-                <div class="fields">
-                  <div class="field full">
-                    <label for="entry_signal_mode">入场信号模式 <span class="key">entry_signal_mode</span></label>
-                    <select id="entry_signal_mode" data-key="entry_signal_mode" data-type="str">
-                      <option value="PRICE_ONLY">PRICE_ONLY · 仅看价格/盘口（不看K线）</option>
-                      <option value="HYBRID_AND">HYBRID_AND · 价格与 K 线条件同时满足</option>
-                      <option value="PATTERN_ONLY">PATTERN_ONLY · 仅看 K 线形态/布林（不看折价上限）</option>
-                    </select>
-                    <div class="dim field-hint">说明：传统模式下按所选规则判断是否允许买涨（YES）或买跌（NO）。当上方“连向反转策略”启用时，本区域暂停生效。</div>
+              <div class="panel-body">
+                <!-- 当前生效策略总览条 -->
+                <div class="strategy-summary-bar" id="strategySummaryBar">
+                  <div class="strategy-summary-main">
+                    <span class="badge" id="activeStrategyBadge">当前生效：连向反转策略</span>
+                    <span class="dim" id="activeStrategyDesc">按上一期已结算连向自动决定买涨/买跌</span>
                   </div>
+                  <div class="strategy-summary-state mono" id="streakStatusLine" style="white-space:normal;overflow-wrap:anywhere;word-break:break-word;line-height:1.5;">K线连续：— ｜ 覆写状态：— ｜ 目标方向：— ｜ 锚定时间：— ｜ 跳过码：—</div>
+                </div>
 
-                  <div class="field check secondary-param" data-secondary="true">
-                    <label for="pattern_up_enabled">形态条件A：阳阳阴阳阴 <span class="dim">（满足后触发买涨 YES）</span></label>
-                    <input type="checkbox" id="pattern_up_enabled" data-key="pattern_up_enabled" data-type="bool" />
-                  </div>
-                  <div class="field check secondary-param" data-secondary="true">
-                    <label for="pattern_down_enabled">形态条件B：阴阴阳阴阳 <span class="dim">（满足后触发买跌 NO）</span></label>
-                    <input type="checkbox" id="pattern_down_enabled" data-key="pattern_down_enabled" data-type="bool" />
-                  </div>
-
-                  <div class="field rule-inline secondary-param" data-secondary="true">
-                    <label class="rule-inline-label" for="streak_enabled">
-                      <input type="checkbox" id="streak_enabled" data-key="streak_enabled" data-type="bool" />
-                      <span>启用连阳/连阴条件 <span class="dim">（命中后按方向触发买涨/买跌）</span> <span class="key">streak_enabled</span></span>
+                <!-- 连向反转策略（独立 sidecar 配置） -->
+                <div class="rule-card streak-strategy-card" id="streakStrategyPanel">
+                  <div class="streak-panel-head">
+                    <div>
+                      <div class="streak-panel-title">连向反转策略（推荐） <span class="tag">独立配置 · 不占用 30 个策略字段</span></div>
+                      <div class="dim streak-panel-sub">按“上一期已结算结果”的连续方向决定下一期动作；无历史记录时安全跳过并记录原因。</div>
+                    </div>
+                    <label class="streak-enable">
+                      <input type="checkbox" id="streak_strategy_enabled" />
+                      <span>启用连向反转策略</span>
                     </label>
-                    <div class="rule-inline-control">
-                      <label for="streak_len" class="dim">连阳/连阴根数 <span class="key">streak_len</span></label>
-                      <input type="number" id="streak_len" data-key="streak_len" data-type="int" step="1" min="2" max="50" />
+                  </div>
+                  <div class="streak-rules-row" aria-label="连向规则摘要">
+                    <span class="rule-badge down">1~2连阳 → 买跌</span>
+                    <span class="rule-badge up">1~2连阴 → 买涨</span>
+                    <span class="rule-badge down">≥3连阳 → 买跌</span>
+                    <span class="rule-badge up">≥3连阴 → 买涨</span>
+                  </div>
+                  <div class="fields streak-fields">
+                    <div class="field">
+                      <label for="streak_discount_ticks">折价偏移（tick） <span class="key">discount_ticks</span></label>
+                      <input type="number" id="streak_discount_ticks" min="0" max="100" step="1" value="0" />
+                      <div class="dim field-hint">在目标方向卖一价基础上再往下压 N 个 tick 挂单。</div>
+                    </div>
+                    <div class="field">
+                      <label for="streak_max_entry_price_cap">最高买入价上限（可选） <span class="key">max_entry_price_cap</span></label>
+                      <input type="number" id="streak_max_entry_price_cap" min="0.01" max="0.99" step="0.001" placeholder="留空=不额外限制" />
+                      <div class="dim field-hint">超过该价格则本期跳过；留空仅按折价/盘口计算。</div>
+                    </div>
+                    <div class="field check">
+                      <label for="streak_double_take_profit">翻倍止盈（double_take_profit）</label>
+                      <input type="checkbox" id="streak_double_take_profit" checked />
+                      <div class="dim field-hint">触发价 = min(0.99, 按 tick 向下对齐(均价×2))。</div>
+                    </div>
+                    <div class="field check">
+                      <label for="streak_settlement_fallback">到期自然结算兜底（settlement_fallback）</label>
+                      <input type="checkbox" id="streak_settlement_fallback" checked />
+                      <div class="dim field-hint">未触发离场则进入 PENDING_SETTLEMENT，按结果幂等更新连向。</div>
                     </div>
                   </div>
+                  <div class="streak-actions">
+                    <div class="streak-realtime" id="streakRealtimeLine">实时：连向 <span class="mono" id="streakRealtimeCount">0</span> ｜ 上期 <span id="streakRealtimeLast">—</span> ｜ 下期预判 <span id="streakRealtimeNext">—</span></div>
+                    <div class="card-save">
+                      <span class="save-state" id="streakSaveState">已同步</span>
+                      <button type="button" class="btn small primary" id="saveStreakStrategyBtn">保存方向策略</button>
+                    </div>
+                  </div>
+                  <div class="save-feedback" id="streakSaveFeedback"></div>
+                </div>
 
-                  <div class="field check">
-                    <label for="boll_enabled">启用布林过滤 <span class="key">boll_enabled</span></label>
-                    <input type="checkbox" id="boll_enabled" data-key="boll_enabled" data-type="bool" />
-                    <div class="dim field-hint">勾选后才应用布林过滤；取消勾选则不启用（周期/标准差将禁用）。</div>
-                  </div>
-                  <div class="field secondary-param" data-secondary="true">
-                    <label for="boll_mode">布林模式 <span class="key">boll_mode</span></label>
-                    <select id="boll_mode" data-key="boll_mode" data-type="str">
-                      <option value="OFF">OFF · 不启用布林过滤</option>
-                      <option value="MID_FILTER">MID_FILTER · 中轨方向过滤（中轨上方偏多/下方偏空）</option>
-                    </select>
-                  </div>
-                  <div class="field secondary-param" data-secondary="true">
-                    <label for="boll_period">布林周期 <span class="key">boll_period</span></label>
-                    <input type="number" id="boll_period" data-key="boll_period" data-type="int" step="1" min="5" max="300" />
-                  </div>
-                  <div class="field secondary-param" data-secondary="true">
-                    <label for="boll_std">布林标准差 <span class="key">boll_std</span></label>
-                    <input type="number" id="boll_std" data-key="boll_std" data-type="float" step="0.1" min="0.5" max="5" />
-                  </div>
-                  <div class="field secondary-param" data-secondary="true">
-                    <label for="doji_policy">十字星处理 <span class="key">doji_policy</span></label>
-                    <select id="doji_policy" data-key="doji_policy" data-type="str">
-                      <option value="SKIP">SKIP · 跳过十字星（不计入连阳/连阴）</option>
-                      <option value="CARRY">CARRY · 沿用前一根方向</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-              <div class="hint-line" id="secondaryHint">提示：当“连向反转策略”启用时，本区域参数会保留但不参与自动开仓决策。</div>
-            </div>
-            <div class="save-feedback" data-save-feedback="entry_filter"></div>
-          </div>
-        </section>
-
-<section class="panel rule-panel" id="entryRuleCard" data-save-group="entry_money">
-          <div class="panel-head">
-            <h2><span class="ico">◔</span> 入场条件与资金管理 <span class="tag muted">折价 / 楼梯缆</span></h2>
-            <div class="card-save">
-              <span class="save-state" data-save-state="entry_money">已同步</span>
-              <button type="button" class="btn small primary config-save-btn" data-save-group="entry_money">保存本组</button>
-            </div>
-          </div>
-          <div class="panel-body">
-            <div class="fields">
-              <div class="field">
-                <label for="timeframe">周期 <span class="key">timeframe</span></label>
-                <select id="timeframe" data-key="timeframe" data-type="str">
-                  <option value="5m">5m</option>
-                  <option value="15m">15m</option>
-                  <option value="1h">1h</option>
-                  <option value="4h">4h</option>
-                  <option value="24h">24h</option>
-                </select>
-              </div>
-              <div class="field">
-                <label for="entry_window_ratio">入场窗口比例 <span class="key">entry_window_ratio</span></label>
-                <input type="number" id="entry_window_ratio" data-key="entry_window_ratio" data-type="float" step="0.01" min="0.10" max="0.50" />
-              </div>
-              <div class="field">
-                <label for="max_entry_price">折价上限 <span class="key">max_entry_price</span></label>
-                <input type="number" id="max_entry_price" data-key="max_entry_price" data-type="float" step="0.01" min="0.10" max="0.45" />
-              </div>
-              <div class="field">
-                <label for="min_depth_usdt">最小卖一深度 USDT <span class="key">min_depth_usdt</span></label>
-                <input type="number" id="min_depth_usdt" data-key="min_depth_usdt" data-type="float" step="0.5" min="0" />
-              </div>
-              <div class="field">
-                <label for="order_usdt">FLAT 固定预算 USDT <span class="key">order_usdt</span></label>
-                <input type="number" id="order_usdt" data-key="order_usdt" data-type="float" step="0.5" min="1" />
-              </div>
-              <div class="field">
-                <label for="max_daily_loss_usdt">日内最大亏损 USDT <span class="key">max_daily_loss_usdt</span></label>
-                <input type="number" id="max_daily_loss_usdt" data-key="max_daily_loss_usdt" data-type="float" step="0.5" min="0.1" />
-              </div>
-              <div class="field full">
-                <label for="money_management_mode">资金管理模式 <span class="key">money_management_mode</span></label>
-                <select id="money_management_mode" data-key="money_management_mode" data-type="str">
-                  <option value="FLAT">FLAT · 固定金额</option>
-                  <option value="STAIR">STAIR · 楼梯缆（亏损进档 / 盈利按策略）</option>
-                </select>
-              </div>
-            </div>
-            <div class="stair-details folded" id="stairDetails">
-              <div class="hint-line" id="stairHint">FLAT 模式下楼梯缆明细已折叠；切换 STAIR 后展开编辑。</div>
-              <div class="fields" style="margin-top:10px;">
-                <div class="field">
-                  <label for="base_order_usdt">楼梯基础金额 USDT <span class="key">base_order_usdt</span></label>
-                  <input type="number" id="base_order_usdt" data-key="base_order_usdt" data-type="float" step="0.5" min="1" />
-                </div>
-                <div class="field">
-                  <label for="max_order_usdt">单笔最大金额 USDT <span class="key">max_order_usdt</span></label>
-                  <input type="number" id="max_order_usdt" data-key="max_order_usdt" data-type="float" step="0.5" min="1" />
-                </div>
-                <div class="field full">
-                  <label for="stair_ladder">楼梯倍率（逗号分隔，严格递增） <span class="key">stair_ladder</span></label>
-                  <input type="text" id="stair_ladder" data-key="stair_ladder" data-type="ladder" placeholder="1,2,3,5" />
-                </div>
-                <div class="field full">
-                  <label for="stair_win_policy">楼梯盈利后策略 <span class="key">stair_win_policy</span></label>
-                  <select id="stair_win_policy" data-key="stair_win_policy" data-type="str">
-                    <option value="RESET_ON_WIN">RESET_ON_WIN · 盈利重置到第 1 档</option>
-                    <option value="STEP_DOWN_ON_WIN">STEP_DOWN_ON_WIN · 盈利降一档</option>
+                <!-- 隐藏兼容字段：保持后端 30-key 配置契约，界面已移除旧过滤卡片 -->
+                <div id="traditionalFilterArea" style="display:none !important;" aria-hidden="true">
+                  <select id="entry_signal_mode" data-key="entry_signal_mode" data-type="str">
+                    <option value="PRICE_ONLY">PRICE_ONLY</option>
+                    <option value="HYBRID_AND">HYBRID_AND</option>
+                    <option value="PATTERN_ONLY">PATTERN_ONLY</option>
+                  </select>
+                  <input type="checkbox" id="pattern_up_enabled" data-key="pattern_up_enabled" data-type="bool" />
+                  <input type="checkbox" id="pattern_down_enabled" data-key="pattern_down_enabled" data-type="bool" />
+                  <input type="checkbox" id="streak_enabled" data-key="streak_enabled" data-type="bool" />
+                  <input type="number" id="streak_len" data-key="streak_len" data-type="int" step="1" min="2" max="50" />
+                  <input type="checkbox" id="boll_enabled" data-key="boll_enabled" data-type="bool" />
+                  <select id="boll_mode" data-key="boll_mode" data-type="str">
+                    <option value="OFF">OFF</option>
+                    <option value="MID_FILTER">MID_FILTER</option>
+                  </select>
+                  <input type="number" id="boll_period" data-key="boll_period" data-type="int" step="1" min="5" max="300" />
+                  <input type="number" id="boll_std" data-key="boll_std" data-type="float" step="0.1" min="0.5" max="5" />
+                  <select id="doji_policy" data-key="doji_policy" data-type="str">
+                    <option value="SKIP">SKIP</option>
+                    <option value="CARRY">CARRY</option>
                   </select>
                 </div>
+                <div class="save-feedback" data-save-feedback="entry_filter"></div>
               </div>
-            </div>
-            <div class="save-feedback" data-save-feedback="entry_money"></div>
-          </div>
-        </section>
+            </section>
 
-              <section class="panel" id="exitRuleCard">
-        <div class="panel-head">
-          <div>
-            <h2><span class="ico">⚙</span> 出场与结算（全仓模式）</h2>
-            <div class="sub">系统仅执行：全仓止盈 / 全仓止损 / 到期自动结算。分批止盈止损已移除。</div>
-          </div>
-          <button type="button" class="btn config-save-btn" id="saveExitBtn" data-save-group="exit">保存出场设置</button>
-        </div>
-        <div class="panel-body">
-          <div class="grid cols-3" id="exitFieldGrid">
-              <div class="field">
-                <label for="exit_policy">出场策略 <span class="key">exit_policy</span></label>
-                <select id="exit_policy" data-key="exit_policy" data-type="str">
-                  <option value="AUTO_TP_SL">止盈止损（全仓）</option>
-                  <option value="SETTLEMENT">到期结算（SETTLEMENT）</option>
-                </select>
-              </div>
-          </div>
-          <div id="tpSlFields">
-            <div class="grid cols-3" style="margin-top:10px;">
-              <div class="field">
-                <label for="tp1_price">全仓止盈价（当前生效） <span class="key">tp1_price</span></label>
-                <input type="number" id="tp1_price" data-key="tp1_price" data-type="float" step="0.01" min="0.01" max="0.99" />
-                <div class="help">来源：策略配置 <code>tp1_price</code>（兼容字段名；默认 0.45，可在此明确修改）。</div>
-              </div>
-              <div class="field">
-                <label for="stop_price">全仓止损价 <span class="key">stop_price</span></label>
-                <input type="number" id="stop_price" data-key="stop_price" data-type="float" step="0.01" min="0.01" max="0.99" />
-              </div>
-              <div class="field">
-                <label for="stop_minutes_left">临近到期止损（剩余分钟） <span class="key">stop_minutes_left</span></label>
-                <input type="number" id="stop_minutes_left" data-key="stop_minutes_left" data-type="int" step="1" min="0" max="300" />
-              </div>
-              <div class="field" id="bollExitField">
-                <label for="exit_on_boll_mid">布林中轴提前离场 <span class="key">exit_on_boll_mid</span></label>
-                <div class="switch-row">
-                  <input type="checkbox" id="exit_on_boll_mid" data-key="exit_on_boll_mid" data-type="bool" />
-                  <span class="dim">到期前触发中轴可提前全仓离场</span>
+    <section class="panel rule-panel" id="entryRuleCard" data-save-group="entry_money">
+              <div class="panel-head">
+                <h2><span class="ico">◔</span> 入场条件与资金管理 <span class="tag muted">折价 / 楼梯缆</span></h2>
+                <div class="card-save">
+                  <span class="save-state" data-save-state="entry_money">已同步</span>
+                  <button type="button" class="btn small primary config-save-btn" data-save-group="entry_money">保存本组</button>
                 </div>
               </div>
-              <div class="field">
-                <label for="settlement_grace_seconds">结算宽限秒数 <span class="key">settlement_grace_seconds</span></label>
-                <input type="number" id="settlement_grace_seconds" data-key="settlement_grace_seconds" data-type="float" step="1" min="0" max="3600" />
-              <div class="field" id="tp2CompatField">
-                <label for="tp2_price">兼容止盈价（必须 &gt; 全仓止盈价） <span class="key">tp2_price</span></label>
-                <input type="number" id="tp2_price" data-key="tp2_price" data-type="float" step="0.01" min="0.01" max="0.99" />
-                <div class="help">后端校验要求 <code>stop_price &lt; tp1_price &lt; tp2_price</code>。全仓模式下实际生效止盈为 <code>tp1_price</code>，此字段仅用于兼容校验，请保持大于全仓止盈价。</div>
+              <div class="panel-body">
+                <div class="fields">
+                  <div class="field">
+                    <label for="timeframe">周期 <span class="key">timeframe</span></label>
+                    <select id="timeframe" data-key="timeframe" data-type="str">
+                      <option value="5m">5m</option>
+                      <option value="15m">15m</option>
+                      <option value="1h">1h</option>
+                      <option value="4h">4h</option>
+                      <option value="24h">24h</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="entry_window_ratio">入场窗口比例 <span class="key">entry_window_ratio</span></label>
+                    <input type="number" id="entry_window_ratio" data-key="entry_window_ratio" data-type="float" step="0.01" min="0.10" max="0.50" />
+                  </div>
+                  <div class="field">
+                    <label for="max_entry_price">折价上限 <span class="key">max_entry_price</span></label>
+                    <input type="number" id="max_entry_price" data-key="max_entry_price" data-type="float" step="0.01" min="0.10" max="0.45" />
+                  </div>
+                  <div class="field">
+                    <label for="min_depth_usdt">最小卖一深度 USDT <span class="key">min_depth_usdt</span></label>
+                    <input type="number" id="min_depth_usdt" data-key="min_depth_usdt" data-type="float" step="0.5" min="0" />
+                  </div>
+                  <div class="field">
+                    <label for="order_usdt">FLAT 固定预算 USDT <span class="key">order_usdt</span></label>
+                    <input type="number" id="order_usdt" data-key="order_usdt" data-type="float" step="0.5" min="1" />
+                  </div>
+                  <div class="field">
+                    <label for="max_daily_loss_usdt">日内最大亏损 USDT <span class="key">max_daily_loss_usdt</span></label>
+                    <input type="number" id="max_daily_loss_usdt" data-key="max_daily_loss_usdt" data-type="float" step="0.5" min="0.1" />
+                  </div>
+                  <div class="field full">
+                    <label for="money_management_mode">资金管理模式 <span class="key">money_management_mode</span></label>
+                    <select id="money_management_mode" data-key="money_management_mode" data-type="str">
+                      <option value="FLAT">FLAT · 固定金额</option>
+                      <option value="STAIR">STAIR · 楼梯缆（亏损进档 / 盈利按策略）</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="auto_order_type">自动交易执行方式</label>
+                    <select id="auto_order_type">
+                      <option value="DISCOUNT_LIMIT">折价限价入场（保留 tick 与价格上限）</option>
+                      <option value="MARKET">市价买入（按卖一成交，保留预算与风控）</option>
+                    </select>
+                    <div class="help" id="autoOrderTypeHint">与资金管理联动：市价买入仍受单笔上限、日内额度、冷却与熔断约束。</div>
+                  </div>
+                </div>
+                <div class="stair-details folded" id="stairDetails">
+                  <div class="hint-line" id="stairHint">FLAT 模式下楼梯缆明细已折叠；切换 STAIR 后展开编辑。</div>
+                  <div class="fields" style="margin-top:10px;">
+                    <div class="field">
+                      <label for="base_order_usdt">楼梯基础金额 USDT <span class="key">base_order_usdt</span></label>
+                      <input type="number" id="base_order_usdt" data-key="base_order_usdt" data-type="float" step="0.5" min="1" />
+                    </div>
+                    <div class="field">
+                      <label for="max_order_usdt">单笔最大金额 USDT <span class="key">max_order_usdt</span></label>
+                      <input type="number" id="max_order_usdt" data-key="max_order_usdt" data-type="float" step="0.5" min="1" />
+                    </div>
+                    <div class="field full">
+                      <label for="stair_ladder">楼梯倍率（逗号分隔，严格递增） <span class="key">stair_ladder</span></label>
+                      <input type="text" id="stair_ladder" data-key="stair_ladder" data-type="ladder" placeholder="1,2,3,5" />
+                    </div>
+                    <div class="field full">
+                      <label for="stair_win_policy">楼梯盈利后策略 <span class="key">stair_win_policy</span></label>
+                      <select id="stair_win_policy" data-key="stair_win_policy" data-type="str">
+                        <option value="RESET_ON_WIN">RESET_ON_WIN · 盈利重置到第 1 档</option>
+                        <option value="STEP_DOWN_ON_WIN">STEP_DOWN_ON_WIN · 盈利降一档</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+                <div class="save-feedback" data-save-feedback="entry_money"></div>
+              </div>
+            </section>
+
+                  <section class="panel" id="exitRuleCard">
+            <div class="panel-head">
+              <div>
+                <h2><span class="ico">⚙</span> 出场与结算（全仓模式）</h2>
+                <div class="sub">系统仅执行：全仓止盈 / 全仓止损 / 到期自动结算。分批止盈止损已移除。</div>
+              </div>
+              <button type="button" class="btn config-save-btn" id="saveExitBtn" data-save-group="exit">保存出场设置</button>
+            </div>
+            <div class="panel-body">
+              <div class="grid cols-3" id="exitFieldGrid">
+                  <div class="field">
+                    <label for="exit_policy">出场策略 <span class="key">exit_policy</span></label>
+                    <select id="exit_policy" data-key="exit_policy" data-type="str">
+                      <option value="AUTO_TP_SL">止盈止损（全仓）</option>
+                      <option value="SETTLEMENT">到期结算（SETTLEMENT）</option>
+                    </select>
+                  </div>
+              </div>
+              <div id="tpSlFields">
+                <div class="grid cols-3" style="margin-top:10px;">
+                  <div class="field">
+                    <label for="tp1_price">全仓止盈价（当前生效）</label>
+                    <input type="number" id="tp1_price" data-key="tp1_price" data-type="float" step="0.01" min="0.01" max="0.99" />
+                    <div class="help">到期前达到该价格时全仓止盈（默认 0.45）。</div>
+                  </div>
+                  <div class="field">
+                    <label for="stop_price">全仓止损价</label>
+                    <input type="number" id="stop_price" data-key="stop_price" data-type="float" step="0.01" min="0.01" max="0.99" />
+                  </div>
+                  <div class="field">
+                    <label for="stop_minutes_left">临近到期止损（剩余分钟）</label>
+                    <input type="number" id="stop_minutes_left" data-key="stop_minutes_left" data-type="float" step="0.5" min="0.5" max="1440" />
+                  </div>
+                  <div class="field" id="bollExitField">
+                    <label for="exit_on_boll_mid">布林中轴提前离场</label>
+                    <div class="switch-row">
+                      <input type="checkbox" id="exit_on_boll_mid" data-key="exit_on_boll_mid" data-type="bool" />
+                      <span class="dim">到期前触发中轴可提前全仓离场</span>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label for="settlement_grace_seconds">结算宽限秒数</label>
+                    <input type="number" id="settlement_grace_seconds" data-key="settlement_grace_seconds" data-type="float" step="1" min="0" max="3600" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="fold-note" id="settlementFoldNote" style="margin-top:10px;">
+                当前生效：全仓止盈 / 全仓止损 / 到期自动结算（无分批止盈止损）。请确保止损价低于全仓止盈价。
+              </div>
+
+              <!-- 隐藏兼容容器：保留 data-key 契约字段（不在主面板误点） -->
+              <div id="exitCompatHidden" style="display:none !important;" aria-hidden="true">
+                <input type="hidden" id="exit_mode" data-key="exit_mode" data-type="str" value="FULL" />
+                <input type="number" id="tp1_ratio" data-key="tp1_ratio" data-type="float" step="0.05" min="0.10" max="0.90" />
+                <div class="field" id="tp2CompatField">
+                  <label for="tp2_price">第二止盈参考价</label>
+                  <input type="number" id="tp2_price" data-key="tp2_price" data-type="float" step="0.01" min="0.01" max="0.99" />
+                </div>
               </div>
             </div>
-          </div>
-
-          <div class="fold-note" id="settlementFoldNote" style="margin-top:10px;">
-            当前生效：全仓止盈 / 全仓止损 / 到期自动结算（无分批止盈止损）。全仓止盈价来自 <code>tp1_price</code>；请确保 <code>stop_price &lt; tp1_price &lt; tp2_price</code>，否则保存会被后端 422 拒绝。
-          </div>
-
-          <!-- 隐藏兼容容器：保留 data-key 契约字段（不在主面板误点） -->
-          <div id="exitCompatHidden" style="display:none !important;" aria-hidden="true">
-            <input type="hidden" id="exit_mode" data-key="exit_mode" data-type="str" value="FULL" />
-            <input type="number" id="tp1_ratio" data-key="tp1_ratio" data-type="float" step="0.05" min="0.10" max="0.90" />
-          </div>
+          </section>
+          </form>
+          <div class="save-feedback" id="configFoldFeedback"></div>
         </div>
-      </section>
+      </details>
+  </div>
 
-    </div>
-    <div class="col col-side">
-      <section class="panel" id="positionPanel">
+
+
+  <!-- 监控与诊断（低频辅助区，不占主操作视线） -->
+  <div class="diag-grid">
+    <section class="panel" id="klinePanel">
+      <div class="panel-head">
+        <h2><span class="ico">⌁</span> K 线信号与布林中轨</h2>
+        <span class="muted mono" id="klineSource">—</span>
+      </div>
+      <div class="panel-body">
+        <span id="statusBollCard" hidden></span><span id="statusBollSub" hidden></span>
+        <div class="muted" id="statusBoll" style="font-size:10.5px;margin-bottom:6px;">布林过滤：已关闭</div>
+        <div class="status-list" id="klineSummary"><div class="empty">纯价格模式或尚未请求 K 线</div></div>
+      </div>
+    </section>
+<section class="panel" id="dailyPanel">
         <div class="panel-head">
-          <h2><span class="ico">◆</span> 持仓与结算生命周期</h2>
-          <span class="muted" id="settlementSummary">—</span>
-        </div>
-        <div class="muted" style="padding:0 14px 6px 14px;font-size:12px;">模拟结算价 / 参考图（参考） <span class="mono">SIM_EST / EST_REF</span></div>
-        <div class="panel-body" id="positionPanelBody">
-          <div class="status-list" id="positionSummary"><div class="empty">当前无持仓</div></div>
-          <div style="height:8px"></div>
-          <div class="table-wrap" id="settlementTableWrap"><div class="empty">暂无结算记录</div></div>
-        </div>
-      </section>
-
-      <!-- K 线信号 / 布林 -->
-      <section class="panel" id="klinePanel">
-        <div class="panel-head">
-          <h2><span class="ico">⌁</span> K 线信号与布林中轨</h2>
-          <span class="muted mono" id="klineSource">—</span>
-        </div>
-        <div class="panel-body">
-          <div class="status-list" id="klineSummary"><div class="empty">纯价格模式或尚未请求 K 线</div></div>
-        </div>
-      </section>
-
-      <!-- 盈亏统计 -->
-      <section class="panel" id="dailyPanel">
-        <div class="panel-head">
-          <h2><span class="ico">Σ</span> 当日盈亏与风险</h2>
+          <h2><span class="ico">Σ</span> 风控与熔断</h2>
           <span class="muted" id="dailyDate">—</span>
         </div>
         <div class="panel-body">
           <div class="kv-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));">
-            <div class="kv"><div class="k">当日已实现 PnL (USDT)</div><div class="v" id="dailyPnl">0.0000</div></div>
-            <div class="kv"><div class="k">成交笔数 / 未成交挂单</div><div class="v" id="dailyTrades">0 / 0</div></div>
+            <div class="kv"><div class="k">熔断状态 / 上限</div><div class="v" id="dailyBreaker">未触发</div></div>
             <div class="kv"><div class="k">已用亏损额度</div><div class="v" id="dailyLossUsed">0.0000</div></div>
             <div class="kv"><div class="k">剩余风险缓冲</div><div class="v" id="dailyBuffer">20.0000</div></div>
+            <div class="kv"><div class="k">成交笔数 / 未成交挂单</div><div class="v" id="dailyTrades">0 / 0</div></div>
+            <div class="kv"><div class="k">实盘挂单 / 模拟挂单</div><div class="v" id="dailySourceOrders">0 / 0</div></div>
           </div>
         </div>
       </section>
-
-      <!-- 订单 / 成交 -->
-      <section class="panel" id="ordersPanel">
-        <div class="panel-head">
-          <h2><span class="ico">▤</span> 订单与成交</h2>
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
-            <span class="muted" id="orderSummary">0 笔</span>
-            <button type="button" class="btn small danger" id="cancelAllBtn">全部撤单</button>
-          </div>
-        </div>
-        <div class="panel-body">
-          <div class="save-feedback" id="cancelAllFeedback" style="margin-top:0;margin-bottom:8px;"></div>
-          <div class="table-wrap" id="ordersTableWrap"><div class="empty">暂无订单</div></div>
-        </div>
-      </section>
-
-      <!-- 熔断 / 楼梯缆 / 账户 -->
-      <section class="panel" id="stairPanel">
+<section class="panel" id="stairPanel">
         <div class="panel-head">
           <h2><span class="ico">▲</span> 楼梯缆与账户状态</h2>
         </div>
@@ -909,9 +1357,7 @@
           <div class="status-list" id="stairSummary"></div>
         </div>
       </section>
-
-      <!-- 日志 -->
-      <section class="panel" id="logsPanel">
+<section class="panel" id="logsPanel">
         <div class="panel-head">
           <h2><span class="ico">≡</span> 运行日志</h2>
           <span class="muted" id="logCount">0 条</span>
@@ -920,9 +1366,9 @@
           <div class="logs" id="logList"><div class="empty">暂无日志</div></div>
         </div>
       </section>
-    </div>
   </div>
 </div>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -954,6 +1400,55 @@
     return Number.isNaN(d.getTime()) ? "--" : d.toLocaleString("zh-CN", { hour12: false });
   };
   const esc = (s) => String(s === null || s === undefined ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  // 与后端 _classify_record_source 保持一致：dry_run 或 exchange_order_id/market_id 以 paper- 开头 -> SIM
+  function recordSourceOf(o) {
+    if (!o || typeof o !== "object") return "LIVE";
+    try {
+      if (o.record_source === "SIM" || o.record_source === "LIVE") return o.record_source;
+      if (Boolean(o.dry_run)) return "SIM";
+      const ex = String(o.exchange_order_id || o.id || "").trim().toLowerCase();
+      const mid = String(o.market_id || "").trim().toLowerCase();
+      if (ex.startsWith("paper-") || mid.startsWith("paper-")) return "SIM";
+    } catch (_) {}
+    return "LIVE";
+  }
+  function sourceBadge(o) {
+    const src = recordSourceOf(o);
+    return src === "SIM"
+      ? '<span class="source-badge sim" title="模拟记录：dry_run 或 paper- 前缀">模拟 SIM</span>'
+      : '<span class="source-badge live" title="实盘记录">实盘 LIVE</span>';
+  }
+  const sourceTabState = { orders: "LIVE", pnl: "LIVE", settlement: "LIVE" };
+  function filterBySource(items, mode) {
+    const list = Array.isArray(items) ? items : [];
+    if (mode === "ALL") return list;
+    return list.filter((x) => recordSourceOf(x) === mode);
+  }
+  function formatShortTime(ts) {
+    const full = fmtTs(ts);
+    if (!full || full === "--") return "--";
+    let d = null;
+    try {
+      if (ts !== null && ts !== undefined && ts !== "") {
+        if (typeof ts === "number") {
+          const ms = ts < 1e12 ? ts * 1000 : ts;
+          const x = new Date(ms);
+          if (!Number.isNaN(x.getTime())) d = x;
+        } else if (/^-?\d+(\.\d+)?$/.test(String(ts).trim())) {
+          const n = Number(String(ts).trim());
+          const ms = n < 1e12 ? n * 1000 : n;
+          const x = new Date(ms);
+          if (!Number.isNaN(x.getTime())) d = x;
+        } else {
+          const x = new Date(String(ts));
+          if (!Number.isNaN(x.getTime())) d = x;
+        }
+      }
+    } catch (_) {}
+    if (!d) return full;
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
   const boolOf = (v) => (typeof v === "string" ? ["1", "true", "yes", "on"].includes(v.trim().toLowerCase()) : Boolean(v));
   // ================================================================ 统一北京时间（Asia/Shanghai, UTC+8）
   const BJT_FORMATTER = (() => {
@@ -1081,6 +1576,11 @@
 
   function formatBjtDateTime(value, fallback) {
     return formatBjtDateTimeOnly(value) || fallbackWithBjt(value, fallback || "—");
+  }
+
+  // 兼容旧调用名（renderSettlementPositions 使用 fmtBjtDateTime）
+  function fmtBjtDateTime(value, fallback) {
+    return formatBjtDateTime(value, fallback);
   }
 
   function zoneRange(startValue, endValue, formatter, zoneLabel) {
@@ -1222,6 +1722,7 @@
       ["#statusMoneyCard", "#statusMoney", "#statusMoneySub"],
       ["#statusCooldownCard", "#statusCooldown", "#statusCooldownSub"],
       ["#statusBreakerCard", "#statusBreaker", "#statusBreakerSub"],
+      ["#statusExecCard", "#statusOrderType", "#statusOrderTypeSub"],
     ].forEach((ids) => {
       const card = $(ids[0]), valueEl = $(ids[1]), subEl = $(ids[2]);
       if (!card) return;
@@ -1352,22 +1853,6 @@
     if (note) note.classList.toggle("hidden", !settlement);
   }
 
-  function applySignalModeUI() {
-    const modeEl = $("#entry_signal_mode");
-    const bollEl = $("#boll_enabled");
-    const mode = modeEl ? String(modeEl.value || "").toUpperCase() : "PRICE_ONLY";
-    const bollEnabled = bollEl ? Boolean(bollEl.checked) : false;
-    const weaken = mode === "PRICE_ONLY" && !bollEnabled;
-    $$('[data-secondary="true"]').forEach((field) => {
-      field.classList.toggle("weakened", weaken);
-      field.dataset.weakened = weaken ? "true" : "false";
-    });
-    const hint = $("#secondaryHint");
-    if (hint) hint.classList.toggle("hidden", !weaken);
-    const card = $("#entryFilterCard");
-    if (card) card.classList.toggle("secondary-weakened", weaken);
-  }
-
   function applyMoneyModeUI() {
     const modeEl = $("#money_management_mode");
     const mode = modeEl ? String(modeEl.value || "").toUpperCase() : "FLAT";
@@ -1435,9 +1920,15 @@
       } else if (type === "ladder") {
         const raw = String(el.value ?? "").trim();
         if (!raw) return; // 空值跳过
-        const arr = raw.split(/[?,\s]+/).map((x) => x.trim()).filter(Boolean).map(Number);
+        const arr = raw.split(/[,\uFF0C\s]+/).map((x) => x.trim()).filter(Boolean).map(Number);
         if (!arr.length) return;
         if (arr.some((x) => !Number.isFinite(x))) throw new Error("stair_ladder 每一项都必须是数字");
+        if (arr.length > 20) throw new Error("stair_ladder 最多 20 档");
+        if (arr.some((x) => x <= 0)) throw new Error("stair_ladder 每档倍率必须大于 0");
+        if (arr.some((x) => x > 100)) throw new Error("stair_ladder 单档倍率不得超过 100");
+        for (let i = 1; i < arr.length; i++) {
+          if (!(arr[i] > arr[i - 1])) throw new Error("stair_ladder 倍率必须严格递增，例如 1,2,3,5");
+        }
         data[key] = arr;
       } else {
         const raw = String(el.value === null || el.value === undefined ? "" : el.value).trim();
@@ -1450,6 +1941,12 @@
       const raw = String(data.exit_policy || '').trim().toUpperCase();
       if (raw === 'SETTLEMENT') data.exit_policy = 'SETTLEMENT';
       else data.exit_policy = 'AUTO_TP_SL';
+    }
+    // 自动交易执行方式独立维护（不占用 30 个 data-key 契约字段）
+    const autoOrderEl = $("#auto_order_type");
+    if (autoOrderEl) {
+      const rawAuto = String(autoOrderEl.value || "").trim().toUpperCase();
+      data.auto_order_type = rawAuto === "MARKET" ? "MARKET" : "DISCOUNT_LIMIT";
     }
     return data;
   }
@@ -1473,15 +1970,19 @@
         el.value = value === null || value === undefined ? "" : String(value);
       }
     });
+    const autoOrderEl = $("#auto_order_type");
+    if (autoOrderEl) {
+      const rawAuto = String(cfg.auto_order_type || "DISCOUNT_LIMIT").trim().toUpperCase();
+      autoOrderEl.value = rawAuto === "MARKET" ? "MARKET" : "DISCOUNT_LIMIT";
+    }
     syncSeg("exit_mode");
     applyExitPolicyUI();
-    applySignalModeUI();
     applyMoneyModeUI();
   }
 
   function sanitizeConfigPayload(raw) {
     const whitelist = new Set([
-      "timeframe","entry_window_ratio","max_entry_price","min_depth_usdt","order_usdt","tp1_price","tp1_ratio","tp2_price","stop_price","stop_minutes_left","max_daily_loss_usdt","exit_mode","exit_policy","entry_signal_mode","pattern_up_enabled","pattern_down_enabled","streak_enabled","streak_len","boll_enabled","boll_mode","boll_period","boll_std","exit_on_boll_mid","doji_policy","money_management_mode","base_order_usdt","stair_ladder","stair_win_policy","max_order_usdt","settlement_grace_seconds"
+      "timeframe","entry_window_ratio","max_entry_price","min_depth_usdt","order_usdt","tp1_price","tp1_ratio","tp2_price","stop_price","stop_minutes_left","max_daily_loss_usdt","exit_mode","exit_policy","entry_signal_mode","pattern_up_enabled","pattern_down_enabled","streak_enabled","streak_len","boll_enabled","boll_mode","boll_period","boll_std","exit_on_boll_mid","doji_policy","money_management_mode","auto_order_type","base_order_usdt","stair_ladder","stair_win_policy","max_order_usdt","settlement_grace_seconds"
     ]);
     const enumMap = {
       timeframe: new Set(["5m","15m","1h","4h","24h"]),
@@ -1489,6 +1990,7 @@
       boll_mode: new Set(["OFF","MID_FILTER"]),
       doji_policy: new Set(["SKIP","CARRY"]),
       money_management_mode: new Set(["FLAT","STAIR"]),
+      auto_order_type: new Set(["DISCOUNT_LIMIT","MARKET"]),
       stair_win_policy: new Set(["RESET_ON_WIN","STEP_DOWN_ON_WIN"]),
       exit_policy: new Set(["AUTO_TP_SL","SETTLEMENT"]),
       exit_mode: new Set(["SPLIT","FULL"]),
@@ -1531,6 +2033,62 @@
     return out;
   }
 
+  function validateConfigPayload(payload, merged) {
+    const rangeRules = {
+      entry_window_ratio: [0.10, 0.50],
+      max_entry_price: [0.10, 0.45],
+      min_depth_usdt: [0, 1000000.0],
+      order_usdt: [1, 100000],
+      tp1_ratio: [0.10, 0.90],
+      stop_minutes_left: [0.5, 1440],
+      max_daily_loss_usdt: [0.1, 10000000],
+      boll_std: [0.5, 5],
+      base_order_usdt: [1, 100000],
+      max_order_usdt: [1, 100000],
+      settlement_grace_seconds: [0, 3600],
+    };
+    for (const [k, bounds] of Object.entries(rangeRules)) {
+      if (!Object.prototype.hasOwnProperty.call(payload, k)) continue;
+      const n = Number(payload[k]);
+      if (!Number.isFinite(n) || n < bounds[0] || n > bounds[1]) {
+        return k + " 超出允许范围（" + bounds[0] + " ~ " + bounds[1] + "）";
+      }
+    }
+    for (const k of ["tp1_price", "tp2_price", "stop_price"]) {
+      if (!Object.prototype.hasOwnProperty.call(payload, k)) continue;
+      const n = Number(payload[k]);
+      if (!Number.isFinite(n) || !(n > 0 && n < 1)) return k + " 必须在 0 与 1 之间";
+    }
+    const intRules = { streak_len: [1, 50], boll_period: [5, 300] };
+    for (const [k, bounds] of Object.entries(intRules)) {
+      if (!Object.prototype.hasOwnProperty.call(payload, k)) continue;
+      const n = Number(payload[k]);
+      if (!Number.isFinite(n) || !Number.isInteger(n) || n < bounds[0] || n > bounds[1]) {
+        return k + " 必须为 " + bounds[0] + " ~ " + bounds[1] + " 的整数";
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(payload, "stair_ladder")) {
+      const arr = payload.stair_ladder;
+      if (!Array.isArray(arr) || !arr.length || arr.length > 20) return "stair_ladder 档位数量必须在 1~20 之间";
+      for (let i = 0; i < arr.length; i++) {
+        const x = Number(arr[i]);
+        if (!Number.isFinite(x) || x <= 0 || x > 100) return "stair_ladder 每档倍率必须在 (0,100] 之间";
+        if (i > 0 && !(x > Number(arr[i - 1]))) return "stair_ladder 倍率必须严格递增，例如 1,2,3,5";
+      }
+    }
+    const cfg = Object.assign({}, (merged && typeof merged === "object") ? merged : {}, payload || {});
+    const tp1 = Number(cfg.tp1_price);
+    const tp2 = Number(cfg.tp2_price);
+    const stop = Number(cfg.stop_price);
+    if (Number.isFinite(tp1) && Number.isFinite(tp2) && !(tp1 < tp2)) {
+      return "全仓止盈价设置不合法，请检查止盈价与参考价。";
+    }
+    if (Number.isFinite(stop) && Number.isFinite(tp1) && !(stop < tp1)) {
+      return "全仓止损价必须低于全仓止盈价。";
+    }
+    return "";
+  }
+
   function saveConfig(group) {
     const targetGroup = group || "entry_filter";
     const btn = $(`.config-save-btn[data-save-group="${targetGroup}"]`);
@@ -1550,18 +2108,13 @@
       toast(msg, true);
       return Promise.resolve();
     }
-    // 前端预校验：避免明显的 422（后端要求 stop_price < tp1_price < tp2_price）
-    const tp1 = Number(payload.tp1_price);
-    const tp2 = Number(payload.tp2_price);
-    const stop = Number(payload.stop_price);
-    if (Number.isFinite(tp1) && Number.isFinite(tp2) && !(tp1 < tp2)) {
-      const msg = "保存失败：tp1_price（全仓止盈价）必须小于 tp2_price（兼容止盈价）。";
-      setGroupState(targetGroup, "error", msg);
-      toast(msg, true);
-      return Promise.resolve();
-    }
-    if (Number.isFinite(stop) && Number.isFinite(tp1) && !(stop < tp1)) {
-      const msg = "保存失败：stop_price（全仓止损价）必须小于 tp1_price（全仓止盈价）。";
+    // 前端预校验：与后端 StrategyConfig 约束对齐，避免范围/关系不合法导致 422
+    const mergedCfg = (lastGoodStatus && lastGoodStatus.config && typeof lastGoodStatus.config === "object")
+      ? lastGoodStatus.config
+      : null;
+    const validationError = validateConfigPayload(payload, mergedCfg);
+    if (validationError) {
+      const msg = "保存失败：" + validationError;
       setGroupState(targetGroup, "error", msg);
       toast(msg, true);
       return Promise.resolve();
@@ -1654,7 +2207,8 @@
     }
     if (btn) {
       btn.disabled = tradingModePending;
-      btn.textContent = tradingModePending ? "提交中..." : (isLive ? "切换模拟交易" : "切换到实盘交易");
+      btn.textContent = tradingModePending ? "提交中..." : (isLive ? "切模拟" : "切实盘");
+      btn.title = isLive ? "切换回模拟 SIM（仅切换执行通道）" : "切换到实盘 LIVE（需二次确认；行情始终真实）";
       btn.classList.toggle("live-active", isLive);
       btn.classList.toggle("danger", isLive);
     }
@@ -1754,17 +2308,17 @@
     }
     } catch (e) { warnDomOnce('top.status', '[predict] render failed: top.status -> ' + (e && e.message ? e.message : e)); }
 
-    // 顶部资金管理卡片（独立容错）
+    // 顶部资金管理卡片（独立容错）- canonical: money_management -> config -> stair
     try {
       const cfg = (s && s.config) || {};
       const mm = (s && s.money_management) || {};
       const stair = (s && s.stair) || {};
       const pos = (s && s.position) || {};
-      const mmMode = String(mm.mode || '').toUpperCase();
-      const stairMode = String(stair.mode || '').toUpperCase();
-      const isStair = (mmMode === 'STAIR' || stairMode === 'STAIR' || String(cfg.money_management_mode || '').toUpperCase() === 'STAIR');
-      const mode = isStair ? 'STAIR' : 'FLAT';
-      const level = Number.isFinite(Number(mm.level)) ? Number(mm.level) : (Number.isFinite(Number(stair.level)) ? Number(stair.level) : 1);
+      const mode = String(mm.mode || cfg.money_management_mode || stair.mode || 'FLAT').toUpperCase();
+      const isStair = mode === 'STAIR';
+      const level = Number.isFinite(Number(mm.level)) ? Number(mm.level)
+        : (Number.isFinite(Number(stair.level)) ? Number(stair.level)
+        : (Number.isFinite(Number(stair.index)) ? (Number(stair.index) + 1) : 1));
       const levelNum = Math.max(1, Number(level) || 1);
       const ladder = Array.isArray(stair.ladder) ? stair.ladder : (Array.isArray(mm.ladder) ? mm.ladder : (Array.isArray(cfg.stair_ladder) ? cfg.stair_ladder : []));
       const ladderMult = (isStair && ladder.length > 0)
@@ -1813,11 +2367,24 @@
       const moneySubEl = $("#statusMoneySub");
       const modeText = isStair ? 'STAIR' : 'FLAT';
       if (moneyEl) moneyEl.textContent = modeText + ' · 档位 ' + String(levelNum) + ' · ' + amountText;
+      // 最近一次结算触发原因：从 stair 的 last_settlement_key 反查结算账本行。
+      let lastTrigger = null;
+      const lastStairKey = (stair && stair.last_settlement_key) ? String(stair.last_settlement_key) : '';
+      if (lastStairKey) {
+        const ledgerRows = []
+          .concat(Array.isArray(s.settlement_ledger) ? s.settlement_ledger : [])
+          .concat(Array.isArray(s.live_settlement_ledger) ? s.live_settlement_ledger : [])
+          .concat(Array.isArray(s.sim_settlement_ledger) ? s.sim_settlement_ledger : [])
+          .concat(Array.isArray((s.settlement && s.settlement.ledger)) ? s.settlement.ledger : []);
+        const row = (ledgerRows || []).find((r) => String(r.settlement_key || '') === lastStairKey);
+        if (row) lastTrigger = String(row.stair_policy || 'STAIR');
+      }
       if (moneySubEl) {
         const ladderLen = Number(ladder.length) || Number(mm.ladder_length) || 0;
         const multText = Number.isFinite(Number(mult)) ? Number(mult).toFixed(2) : '--';
+        const baseText = (Number.isFinite(baseUsdt) && baseUsdt > 0) ? (baseUsdt.toFixed(2) + ' USDT') : '--';
         if (isStair) {
-          moneySubEl.textContent = '楼梯缆档位 ' + String(levelNum) + ' / ' + (ladderLen > 0 ? String(ladderLen) : '-') + ' 档 · 倍率 ' + multText + (posState && posState !== 'FLAT' ? (' · 持仓 ' + posState) : '');
+          moneySubEl.textContent = '楼梯缆档位 ' + String(levelNum) + ' / ' + (ladderLen > 0 ? String(ladderLen) : '-') + ' 档 · 倍率 ' + multText + ' · 基础 ' + baseText + (posState && posState !== 'FLAT' ? (' · 持仓 ' + posState) : '') + (lastTrigger ? (' · 最近触发 ' + lastTrigger) : '');
         } else {
           const reasons = Array.isArray(s.budget_reasons) ? s.budget_reasons.filter(Boolean) : [];
           const reasonText = reasons.length ? reasons.slice(0, 2).join('；') : '固定金额模式';
@@ -1955,6 +2522,22 @@
     window.lastStatus = v;
     return v;
   }
+  function readCleanupOptions() {
+    const srcEl = $("#cleanupSource");
+    const daysEl = $("#cleanupKeepDays");
+    const rawSrc = String((srcEl && srcEl.value) || "ALL").trim().toUpperCase();
+    const source = (rawSrc === "LIVE" || rawSrc === "SIM") ? rawSrc : "ALL";
+    const daysRaw = Number((daysEl && daysEl.value !== undefined && daysEl.value !== "") ? daysEl.value : 7);
+    const keep_days = Number.isFinite(daysRaw) && daysRaw >= 0 ? Math.floor(daysRaw) : 7;
+    return { source, keep_days };
+  }
+  function setCleanupResult(text, isError) {
+    const el = $("#cleanupResult");
+    if (!el) return;
+    el.textContent = text || "";
+    el.className = "dim " + (isError ? "red" : "green");
+    el.style.fontSize = "11px";
+  }
   async function onResetHistoryPnlClick() {
     const stObj = getLastStatus();
     const hp = (stObj && stObj.history_pnl && typeof stObj.history_pnl === 'object') ? stObj.history_pnl : {};
@@ -1967,12 +2550,16 @@
       return ['OPEN', 'TP1_DONE', 'PENDING_SETTLEMENT'].includes(st);
     });
     const hasOpenOrders = openOrders.length > 0;
-        const warn = (hasOpenPos || hasOpenOrders)
-      ? '\n\n警告：当前存在未平仓持仓或未完成订单。本次仅重置“历史盈亏”显示基线，不会删除真实订单/持仓。'
+    const cleanupOpts = readCleanupOptions();
+    const warn = (hasOpenPos || hasOpenOrders)
+      ? '\n\n警告：当前存在未平仓持仓或未完成订单。本次仅重置“历史盈亏”显示基线与过期结算生命周期，不会删除真实订单/活跃持仓。'
       : '';
-    const msg = '确认重置历史盈亏统计显示？'
+    const msg = '确认重置历史盈亏统计显示并清理过期结算生命周期？'
       + '\n\n这不会删除交易所真实订单，不会删除 API Key/钱包配置，不会删除数据库结构。'
-      + '\n只会将“历史盈亏”显示基线重置为当前累计已实现盈亏。'
+      + '\n1) 历史盈亏基线重置为当前累计已实现盈亏；今日 LIVE/SIM 盈亏保持不变。'
+      + '\n2) 清理范围：来源=' + cleanupOpts.source + '，仅删除早于 ' + cleanupOpts.keep_days + ' 天的已结算/过期未结算展示记录；订单/账本/日统计保留。'
+      + '\n3) STAIR 楼梯档位重置为第 1 档（level=1, index=0, multiplier=ladder[0]）。'
+      + '\n4) 变更前会先生成时间戳备份，备份失败则中止。'
       + '\n当前历史盈亏：' + beforeText
       + warn;
     if (!window.confirm(msg)) return;
@@ -1988,7 +2575,15 @@
       const r = await fetch('/api/history_pnl/reset', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ confirm: true, cleanup: true, client_request_id: clientRequestId, reason: 'manual_ui_reset_cleanup' })
+        body: JSON.stringify({
+          confirm: true,
+          cleanup: true,
+          dry_run: false,
+          source: cleanupOpts.source,
+          keep_days: cleanupOpts.keep_days,
+          client_request_id: clientRequestId,
+          reason: 'manual_ui_reset_cleanup'
+        })
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || d.ok === false) throw new Error(d.detail || d.error || ('HTTP ' + r.status));
@@ -2000,6 +2595,9 @@
       } else if (d.history_pnl) {
         setLastStatus({ history_pnl: d.history_pnl });
       }
+      const clean = d.cleanup || {};
+      const pruned = clean.pruned || {};
+      setCleanupResult('重置完成：历史基线已更新，今日盈亏不变；清理删除 ' + (Number(pruned.aux_terminal_pruned || 0) + Number(pruned.aux_expired_unresolved_pruned || 0)) + ' 条；STAIR 已重置第1档。', false);
       toast(d.idempotent_replay ? '历史盈亏已重置（幂等重放）' : '历史盈亏已重置，已完成备份并刷新显示。', false);
       await refreshStatus();
     } catch (err) {
@@ -2008,11 +2606,68 @@
     }
   }
 
+  async function onCleanupPreviewClick() {
+    const opts = readCleanupOptions();
+    try {
+      const r = await fetch('/api/history_cleanup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dry_run: true, source: opts.source, keep_days: opts.keep_days, reason: 'manual_ui_cleanup_preview' })
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || d.ok === false) throw new Error(d.detail || d.error || ('HTTP ' + r.status));
+      const plan = d.would_prune || {};
+      const total = Number(plan.aux_terminal_pruned || 0) + Number(plan.aux_expired_unresolved_pruned || 0);
+      setCleanupResult('dry-run 预览：匹配 ' + total + ' 条（已结算 ' + Number(plan.aux_terminal_pruned || 0) + ' / 过期未结算 ' + Number(plan.aux_expired_unresolved_pruned || 0) + '）；未修改任何数据，今日盈亏与历史基线不变。', false);
+      toast('dry-run 完成：匹配 ' + total + ' 条，未修改数据。', false);
+    } catch (err) {
+      setCleanupResult('dry-run 失败：' + (err && err.message ? err.message : String(err)), true);
+      toast('清理预览失败：' + (err && err.message ? err.message : String(err)), true);
+    }
+  }
+
+  async function onCleanupHistoryClick() {
+    const opts = readCleanupOptions();
+    const msg = '确认清理历史结算生命周期记录？'
+      + '\n\n来源：' + opts.source + '；仅清理早于 ' + opts.keep_days + ' 天的已结算/过期未结算记录。'
+      + '\n不会删除订单、结算账本、日统计、活跃持仓、未成交订单、.env 或数据库结构。'
+      + '\n今日 LIVE/SIM 盈亏与历史盈亏重置基线保持不变。'
+      + '\n执行前会自动备份，备份失败则中止；清理后 STAIR 档位重置为第 1 档（level=1, index=0, multiplier=ladder[0]）。';
+    if (!window.confirm(msg)) return;
+    const typed = window.prompt('第二次确认：请输入大写 CLEAN 继续。', '');
+    if (String(typed || '').trim().toUpperCase() !== 'CLEAN') {
+      toast('已取消：需要输入大写 CLEAN 才会执行清理', true);
+      return;
+    }
+    const reqId = (window.crypto && crypto.randomUUID)
+      ? ('hpclean_' + crypto.randomUUID())
+      : ('hpclean_' + Date.now() + '_' + Math.random().toString(16).slice(2));
+    try {
+      const r = await fetch('/api/history_cleanup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirm: true, dry_run: false, source: opts.source, keep_days: opts.keep_days, client_request_id: reqId, reason: 'manual_ui_cleanup' })
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || d.ok === false) throw new Error(d.detail || d.error || ('HTTP ' + r.status));
+      const pruned = d.pruned || {};
+      const total = Number(pruned.aux_terminal_pruned || 0) + Number(pruned.aux_expired_unresolved_pruned || 0);
+      setCleanupResult('清理完成：已删除 ' + total + ' 条；今日盈亏与历史基线不变；STAIR 已重置第1档；备份=' + (d.backup_path || '--'), false);
+      toast('历史清理完成：删除 ' + total + ' 条，已备份并重置 STAIR 第1档。', false);
+      await refreshStatus();
+    } catch (err) {
+      setCleanupResult('清理失败：' + (err && err.message ? err.message : String(err)), true);
+      toast('历史清理失败：' + (err && err.message ? err.message : String(err)), true);
+    }
+  }
+
   function onResetHistoryPnlDelegated(e) {
     const btn = e.target && e.target.closest ? e.target.closest('#resetHistoryPnlBtn') : null;
-    if (!btn) return;
-    e.preventDefault();
-    onResetHistoryPnlClick();
+    if (btn) { e.preventDefault(); onResetHistoryPnlClick(); return; }
+    const previewBtn = e.target && e.target.closest ? e.target.closest('#cleanupPreviewBtn') : null;
+    if (previewBtn) { e.preventDefault(); onCleanupPreviewClick(); return; }
+    const cleanupBtn = e.target && e.target.closest ? e.target.closest('#cleanupHistoryBtn') : null;
+    if (cleanupBtn) { e.preventDefault(); onCleanupHistoryClick(); }
   }
   document.addEventListener('click', onResetHistoryPnlDelegated);
 
@@ -2029,11 +2684,42 @@
       }
       return null;
     }
+    function pickFieldNum(obj, key) {
+      if (!obj || !(key in obj)) return null;
+      const v = Number(obj[key]);
+      return Number.isFinite(v) ? v : null;
+    }
+    function bookQuoteForOutcome(outcome) {
+      const ob = (s && s.orderbook) || {};
+      const key = String(outcome || '').trim().toUpperCase() === 'NO' ? 'no' : 'yes';
+      const side = ob[key] || {};
+      const bidRaw = side && side.best_bid ? side.best_bid.price : null;
+      const askRaw = side && side.best_ask ? side.best_ask.price : null;
+      const bid = Number.isFinite(Number(bidRaw)) ? Number(bidRaw) : null;
+      const ask = Number.isFinite(Number(askRaw)) ? Number(askRaw) : null;
+      return { bid: bid, ask: ask };
+    }
+    // 当前价回退顺序：current_price / mark_price / last_price / mid_price；仍为空时按方向回退到买一/卖一或中间价。
+    function pickCurrentPrice(pos) {
+      if (!pos) return null;
+      for (const k of ["current_price", "mark_price", "last_price", "mid_price"]) {
+        const v = pickFieldNum(pos, k);
+        if (v !== null) return v;
+      }
+      const outcome = String((pos && (pos.outcome || (pos.settlement && pos.settlement.outcome))) || '').trim().toUpperCase();
+      const quote = bookQuoteForOutcome(outcome);
+      let v = null;
+      if (outcome === 'YES') v = (quote.ask !== null ? quote.ask : quote.bid);
+      else if (outcome === 'NO') v = (quote.bid !== null ? quote.bid : quote.ask);
+      else v = (quote.bid !== null ? quote.bid : quote.ask);
+      if (v === null && quote.bid !== null && quote.ask !== null) v = (quote.bid + quote.ask) / 2;
+      return v;
+    }
     function normPos(pos) {
       const p = Object.assign({}, pos || {});
       const qty = pickNum(p, ["remaining_qty", "qty", "size", "shares", "position_qty"]);
       const avg = pickNum(p, ["avg_price", "entry_price", "avg_entry_price", "price"]);
-      const mark = pickNum(p, ["mark_price", "last_price", "bid", "current_price", "price"]);
+      const mark = pickCurrentPrice(p);
       const cost = pickNum(p, ["cost_usdt", "total_cost", "invested_usdt", "amount_usdt"]);
       const yes = pickNum(p, ["yes_shares"]) ?? 0;
       const no = pickNum(p, ["no_shares"]) ?? 0;
@@ -2067,6 +2753,48 @@
       const n = Number(pos.market_end_ts);
       return Number.isFinite(n) && n > 0 ? n : 0;
     }
+    function outcomeOf(pos) {
+      return String((pos && (pos.outcome || (pos.settlement && pos.settlement.outcome))) || "").trim().toUpperCase();
+    }
+    function directionHtml(pos) {
+      const outcome = outcomeOf(pos);
+      if (outcome === "YES") return '<span class="pill green">买涨 YES</span>';
+      if (outcome === "NO") return '<span class="pill red">买跌 NO</span>';
+      return '<span class="muted">--</span>';
+    }
+    function directionText(pos) {
+      const outcome = outcomeOf(pos);
+      if (outcome === "YES") return "买涨 YES";
+      if (outcome === "NO") return "买跌 NO";
+      return "--";
+    }
+    function cycleNetPnl(pos) {
+      if (!pos || typeof pos !== "object") return null;
+      let v = pos.net_pnl;
+      if ((v === null || v === undefined || v === "") && pos.settlement && typeof pos.settlement === "object") v = pos.settlement.net_pnl;
+      if (v === null || v === undefined || v === "") return null;
+      const n = Number(v);
+      return Number.isFinite(n) ? n : null;
+    }
+    function finalCyclePnl(pos) {
+      const phase = String((pos && (pos.lifecycle_state || pos.state)) || "FLAT").toUpperCase();
+      const settled = ["SETTLED", "MANUAL_CLOSED"].includes(phase);
+      if (!settled) {
+        return { settled: false, value: null, text: phase === "PENDING_SETTLEMENT" ? "持仓中（待结算）" : "持仓中", cls: "muted" };
+      }
+      const net = cycleNetPnl(pos);
+      if (net === null) return { settled: true, value: null, text: "--", cls: "muted" };
+      const sign = net >= 0 ? "+" : "";
+      return { settled: true, value: net, text: sign + fmt(net, 4) + " USDT", cls: net >= 0 ? "green" : "red" };
+    }
+    function currentInvestedOf(pos) {
+      if (!pos) return null;
+      const qty = Number(pos._qty);
+      const avg = Number(pos._avg !== null && pos._avg !== undefined ? pos._avg : pos.entry_price);
+      if (Number.isFinite(pos._cost) && Number(pos._cost) > 0) return Number(pos._cost);
+      if (Number.isFinite(qty) && Number.isFinite(avg) && qty > 0) return qty * avg;
+      return Number.isFinite(Number(pos._cost)) ? Number(pos._cost) : null;
+    }
 
     const nonFlat = positions.map(normPos).filter((p) => String(p.state || "FLAT") !== "FLAT" || String(p.lifecycle_state || "") !== "FLAT");
     const activeCandidates = nonFlat.filter((p) => isOpenLike(p) && !isTerminal(p) && !isUnresolved(p));
@@ -2087,12 +2815,12 @@
       const closeReason = String(pos.close_reason || "").toUpperCase();
       const unresolved = isUnresolved(pos);
       const isTp1 = String(pos.state || "") === "TP1_DONE";
-      const net = Number(pos.net_pnl);
-      const netColor = Number.isFinite(net) ? (net >= 0 ? "green" : "red") : "";
+      const finalPnl = finalCyclePnl(pos);
+      const netColor = finalPnl.cls || (Number.isFinite(Number(finalPnl.value)) ? (Number(finalPnl.value) >= 0 ? "green" : "red") : "");
       const priceLabel = phase === "SETTLED" ? "结算参考价" : "当前价";
       const priceValue = (phase === "SETTLED")
         ? (pos.settlement_price ?? pos._mark)
-        : (pos.current_price ?? pos.mark_price ?? pos.last_price ?? pos.bid ?? pos._mark);
+        : (pos._mark !== null && pos._mark !== undefined ? pos._mark : pickCurrentPrice(pos));
       const qtyVal = (pos._qty !== null) ? pos._qty : ((yesShares + noShares) > 0 ? (yesShares + noShares) : null);
       const avgVal = (pos._avg !== null) ? pos._avg : pickNum(pos, ["avg_entry_price", "entry_price"]);
       const costVal = (pos._cost !== null) ? pos._cost : ((Number.isFinite(Number(avgVal)) && Number.isFinite(Number(qtyVal))) ? (Number(avgVal) * Number(qtyVal)) : null);
@@ -2100,14 +2828,21 @@
       let statusLabel = phase;
       let statusNote = "";
       if (unresolved) {
-        statusLabel = "历史未回写（需人工确认）";
-        statusNote = "到期后未获取到官方结算结果，已停止轮询；净盈亏未计入。";
+        statusLabel = "已到期·待结算";
+        statusNote = "到期后暂未获取到已完成 K 线，按 K 线涨跌推导结算后自动显示盈亏。";
       } else if (phase === "PENDING_SETTLEMENT") {
         statusLabel = "待结算（轮询中）";
         statusNote = "已到期等待官方结果回写（轮询中），暂不计入净盈亏。";
       } else if (phase === "SETTLED") {
-        statusLabel = "已结算";
-        statusNote = "官方结果已回写，盈亏已计入。";
+        if (closeReason === "SIM_FALLBACK_LOSS" || closeReason === "SIM_FALLBACK" || closeReason === "SIM_FALLBACK_MID") {
+          statusLabel = "已结算（SIM 兜底）";
+          statusNote = closeReason === "SIM_FALLBACK_MID"
+            ? "SIM/DRY_RUN 无官方结果超时兜底：按中价推导结算（显式标注），盈亏与 STAIR 已按兜底结果入账。"
+            : "SIM/DRY_RUN 无官方结果超时兜底结算（显式标注），盈亏与 STAIR 已按兜底结果入账。";
+        } else {
+          statusLabel = pos.settlement_basis ? "已结算（K线）" : "已结算";
+          statusNote = pos.settlement_basis ? "到期未触发止盈/止损，按已完成 K 线涨跌计算盈亏。" : "官方结果已回写，盈亏已计入。";
+        }
       } else if (phase === "MANUAL_CLOSED") {
         statusLabel = "手动已平仓";
       } else if (phase === "TP1_DONE") {
@@ -2118,27 +2853,23 @@
       }
       let html = '<div class="pos-block">';
       if (showTitle) html += '<div class="pos-block-head"><span class="pos-block-title">' + titlePrefix + '持仓详情</span><span class="dim">' + esc(pos.market_title || "--") + '</span></div>';
-      if (pos.needs_reconciliation) html += '<div class="pos-banner danger">该仓位存在待人工确认标记（未自动回写）。</div>';
+      if (pos.needs_reconciliation) html += '<div class="pos-banner">到期结算按已完成 K 线涨跌推导，暂无可用 K 线数据。</div>';
       else if (isTp1 && !unresolved && phase !== "SETTLED") html += '<div class="pos-banner">历史分批仓位兼容显示；当前模式按全仓止盈/全仓止损/到期结算处理。</div>';
       else if (phase === "PENDING_SETTLEMENT" && !unresolved) html += '<div class="pos-banner">已到期待结算：等待官方结果回写（轮询中）。</div>';
       html += '<div class="kv">';
       html += statusRow("状态", esc(statusLabel), unresolved ? "amber" : (phase === "SETTLED" ? "green" : (phase === "PENDING_SETTLEMENT" ? "blue" : "")));
       if (statusNote) html += statusRow("说明", esc(statusNote), unresolved ? "amber" : "muted");
       html += statusRow("市场", esc(pos.market_title || "--") + " · " + esc(pos.market_id || "--"));
-      html += statusRow("持仓方向", '<span class="pill ' + (pos.outcome === "YES" ? "green" : "red") + '">' + esc(pos.outcome || "--") + '</span>');
+      html += statusRow("方向（买涨/买跌）", directionHtml(pos));
       html += statusRow("持仓数量", (Number.isFinite(Number(qtyVal)) ? fmt(qtyVal, 4) : '--') + " 份");
-      html += statusRow("持仓均价", Number.isFinite(Number(avgVal)) ? fmtPx(avgVal) : '--');
+      html += statusRow("开仓价格（持仓均价）", Number.isFinite(Number(avgVal)) ? fmtPx(avgVal) : '--');
       html += statusRow(priceLabel, Number.isFinite(Number(priceValue)) ? fmtPx(priceValue) : '--');
-      html += statusRow("总投入", Number.isFinite(Number(costVal)) ? (fmt(costVal, 4) + " USDT") : '--');
-      if (phase === "SETTLED") {
-        html += statusRow("净盈亏", (Number.isFinite(net) ? ((net >= 0 ? "+" : "") + fmt(net, 4)) : "--") + " USDT", netColor);
-      } else if (unresolved) {
-        html += statusRow("净盈亏", "待人工确认（未计入）", "amber");
-      } else if (phase === "PENDING_SETTLEMENT") {
-        html += statusRow("净盈亏", "待结算（未计入）", "muted");
-      } else {
-        html += statusRow("浮动盈亏", fmt(pos.unrealized_pnl, 4) + " USDT", Number(pos.unrealized_pnl) >= 0 ? "green" : "red");
-        html += statusRow("已实现盈亏", fmt(pos.realized_pnl, 4) + " USDT");
+      html += statusRow("当前投入", Number.isFinite(Number(costVal)) ? (fmt(costVal, 4) + " USDT") : '--');
+      html += statusRow("当期最终盈亏", esc(finalPnl.text), netColor);
+      html += statusRow("今日 LIVE / SIM 盈亏", '<span class="' + pnlClassOf(liveTodayRaw) + '">LIVE ' + fmtSignedUsdt(liveTodayRaw) + '</span> / <span class="' + pnlClassOf(simTodayRaw) + '">SIM ' + fmtSignedUsdt(simTodayRaw) + '</span>', 'muted');
+      if (!finalPnl.settled) {
+        if (Number.isFinite(Number(pos.unrealized_pnl))) html += statusRow("浮动盈亏（参考）", fmt(pos.unrealized_pnl, 4) + " USDT", Number(pos.unrealized_pnl) >= 0 ? "green" : "red");
+        if (Number.isFinite(Number(pos.realized_pnl))) html += statusRow("已实现盈亏（参考）", fmt(pos.realized_pnl, 4) + " USDT");
       }
       if (Number.isFinite(Number(qtyVal))) html += statusRow("剩余份数", fmt(qtyVal, 4));
       if (pos.close_reason) html += statusRow("关闭原因", esc(pos.close_reason));
@@ -2148,51 +2879,64 @@
     }
 
     const hp = (s && s.history_pnl) ? s.history_pnl : {};
-    const historyPnl = Number(hp.history_pnl);
-    const cumPnl = Number(hp.cumulative_realized_pnl);
-    const historyPnlText = Number.isFinite(historyPnl) ? fmt(historyPnl, 4) : '--';
-    const cumPnlText = Number.isFinite(cumPnl) ? fmt(cumPnl, 4) : '--';
     const resetAt = hp.reset_at ? fmtTs(Number(hp.reset_at)) : '未重置';
-    const resetReq = hp.reset_client_request_id ? esc(String(hp.reset_client_request_id)) : '--';
-
+    const liveTodayRaw = Number(s && s.live_today_realized_pnl);
+    const simTodayRaw = Number(s && s.sim_today_realized_pnl);
+    const liveTotalRaw = Number(s && s.live_total_realized_pnl);
+    const simTotalRaw = Number(s && s.sim_total_realized_pnl);
+    const liveTodayValid = Number.isFinite(liveTodayRaw);
+    const simTodayValid = Number.isFinite(simTodayRaw);
+    const liveTotalValid = Number.isFinite(liveTotalRaw);
+    const simTotalValid = Number.isFinite(simTotalRaw);
+    const fmtSignedUsdt = (v) => Number.isFinite(v) ? ((v >= 0 ? '+' : '') + fmt(v, 4) + ' USDT') : '--';
+    const pnlClassOf = (v) => !Number.isFinite(v) ? 'muted' : (v >= 0 ? 'green' : 'red');
+    function activeInvestedBySource(src) {
+      // 仅统计活跃持仓（排除已结算/手动平仓/到期未对账展示行）；无活跃持仓时严格为 0。
+      let sum = 0;
+      activeCandidates.forEach((p) => {
+        const recSource = String((p && p.record_source) || '').trim().toUpperCase() || recordSourceOf(p);
+        if (recSource !== src) return;
+        const qty = Number(p._qty ?? 0);
+        const px = Number(p._avg ?? p.entry_price ?? 0);
+        if (Number.isFinite(qty) && Number.isFinite(px) && qty > 0 && px > 0) sum += qty * px;
+      });
+      return sum;
+    }
+    const liveInvested = activeInvestedBySource('LIVE');
+    const simInvested = activeInvestedBySource('SIM');
     const activePos = current.length ? current[0] : null;
-    const invested = activePos ? (Number.isFinite(Number(activePos._cost)) ? Number(activePos._cost) : 0) : 0;
-    const currentPnl = activePos ? (Number.isFinite(Number(activePos.unrealized_pnl)) ? Number(activePos.unrealized_pnl) : (Number(activePos.realized_pnl) || 0)) : 0;
-    const investedText = activePos ? (Number.isFinite(Number(activePos._cost)) ? (fmt(invested, 4) + ' USDT') : '--') : '--';
-    const currentPnlText = activePos ? ((currentPnl >= 0 ? '+' : '') + fmt(currentPnl, 4) + ' USDT') : '--';
-    const currentPnlClass = !activePos ? '' : (currentPnl >= 0 ? 'green' : 'red');
-    const historyPnlClass = !Number.isFinite(historyPnl) ? '' : (historyPnl >= 0 ? 'green' : 'red');
+    const activeInvested = activePos ? currentInvestedOf(activePos) : 0;
+    const activeEntry = activePos && activePos._avg !== null && activePos._avg !== undefined ? activePos._avg : (activePos && activePos.entry_price);
+    const activeFinal = activePos ? finalCyclePnl(activePos) : { settled: false, value: null, text: '--', cls: 'muted' };
+    const todayText = '<span class="' + pnlClassOf(liveTodayRaw) + '">LIVE ' + fmtSignedUsdt(liveTodayRaw) + '</span> / <span class="' + pnlClassOf(simTodayRaw) + '">SIM ' + fmtSignedUsdt(simTodayRaw) + '</span>';
 
     let html = "";
-    html += '<div class="pos-block" style="margin-bottom:10px;">'
-      + '<div class="pos-block-head"><span class="pos-block-title">当前资金 / 盈亏统计</span>'
-      + '<span class="dim">重置仅影响“历史盈亏”显示基线（不删台账）</span></div>'
-      + '<div class="kv-grid" style="margin-bottom:8px;">'
-      +   '<div class="kv"><div class="k">当前投入资金</div><div class="v mono">' + esc(investedText) + '</div></div>'
-      +   '<div class="kv"><div class="k">当前盈亏（活跃仓位）</div><div class="v mono ' + currentPnlClass + '">' + esc(currentPnlText) + '</div></div>'
-      +   '<div class="kv"><div class="k">历史盈亏（可重置）</div><div class="v mono ' + historyPnlClass + '">' + (Number.isFinite(historyPnl) ? ((historyPnl>=0?'+':'') + historyPnlText + ' USDT') : '--') + '</div></div>'
-      +   '<div class="kv"><div class="k">累计已实现盈亏（台账）</div><div class="v mono">' + (Number.isFinite(cumPnl) ? ((cumPnl>=0?'+':'') + cumPnlText + ' USDT') : '--') + '</div></div>'
-      + '</div>'
-      + '<div class="btn-row" style="margin-bottom:4px;">'
-      +   '<button type="button" class="btn sm danger" id="resetHistoryPnlBtn">重置历史盈亏</button>'
-      +   '<span class="dim mono">重置时间：' + esc(resetAt) + '</span>'
-      + '<span class="dim">·</span>'
-      +   '<span class="dim mono">req：' + resetReq + '</span>'
-      + '</div>'
-      + '</div>';
-    html += '<div class="pos-block"><div class="pos-block-head"><span class="pos-block-title">当期/最新活跃仓位</span><span class="dim">' + (current.length ? "当前市场优先" : "无活跃持仓") + '</span></div>';
+    // 总览提示：存在 PENDING_SETTLEMENT 轮询中仓位时，已实现盈亏在官方结算前不会变化。
+    const hasPendingSettlement = nonFlat.some((p) => String((p.lifecycle_state || p.state) || '').toUpperCase() === 'PENDING_SETTLEMENT');
+    if (hasPendingSettlement) html += '<div class="pos-banner">存在 PENDING_SETTLEMENT 轮询中仓位：已实现盈亏在官方结算前不会变化。</div>';
+    // Tab 标题已展示“当期/最新活跃仓位”，这里不再重复输出卡片标题，避免同一屏出现两次。
     if (current.length) html += detailCard(current[0], false);
-    else html += '<div class="empty">暂无活跃持仓（历史记录见下方折叠）。</div>';
-    html += '</div>';
+    else html += '<div class="empty">暂无活跃持仓（历史仓位见下方折叠）。</div>';
+
+    if (history.length) {
+      html += '<details class="pos-history" id="positionHistoryDetails"><summary>历史仓位（' + history.length + '，点击展开）</summary><div class="pos-history-body">';
+      history.slice(0, 30).forEach((histPos) => { html += detailCard(histPos, true); });
+      html += '</div></details>';
+    } else {
+      html += '<details class="pos-history"><summary>历史仓位（0；结算明细见“结算持仓与账本”）</summary><div class="pos-history-body"><div class="empty">当前没有其他仓位展示行。</div></div></details>';
+    }
 
     const posSummary = $("#positionSummary");
     if (posSummary) {
       if (!activePos) {
-        posSummary.innerHTML = '<div class="empty">当前无持仓</div>';
+        // 空状态由 #positionPanelBody 统一展示，避免“当前无持仓/暂无活跃持仓”重复占位。
+        posSummary.innerHTML = '';
+        posSummary.style.display = 'none';
       } else {
+        posSummary.style.display = '';
         const qtyVal = activePos._qty;
         const avgVal = activePos._avg;
-        const markVal = activePos._mark;
+        const markVal = (activePos._mark !== null && activePos._mark !== undefined) ? activePos._mark : pickCurrentPrice(activePos);
         const costVal = activePos._cost;
         posSummary.innerHTML = ''
           + statusRow("方向", '<span class="pill ' + (activePos.outcome === "YES" ? "green" : "red") + '">' + esc(activePos.outcome || "--") + '</span>')
@@ -2266,6 +3010,7 @@
 
   function renderDaily(s) {
     const d = s.daily || {};
+    const br = s.breaker || {};
     const dailyDateEl = $("#dailyDate");
     let bjtDay = formatBjtDateOnly(s.server_time_iso || s.server_time);
     if (!bjtDay) bjtDay = formatBjtDateOnly(d.updated_at) || formatBjtDateOnly(d.trade_date);
@@ -2277,23 +3022,65 @@
       dailyDateEl.textContent = dailyFallback;
       dailyDateEl.title = dailyFallback;
     }
-    const pnlEl = $("#dailyPnl");
-    pnlEl.textContent = (Number(d.realized_pnl) >= 0 ? "+" : "") + fmt(d.realized_pnl, 4);
-    pnlEl.className = "v " + (Number(d.realized_pnl) >= 0 ? "green" : "red");
+    const maxLoss = Number(d.max_daily_loss_usdt ?? br.max_daily_loss_usdt);
+    const breakerActive = Boolean(br.active || br.latched || d.circuit_breaker);
+    const breakerEl = $("#dailyBreaker");
+    if (breakerEl) {
+      breakerEl.textContent = (breakerActive ? "已触发 / 锁存" : "未触发")
+        + (Number.isFinite(maxLoss) ? " · 上限 " + fmt(maxLoss, 2) + " USDT" : "");
+      breakerEl.className = "v " + (breakerActive ? "amber" : "green");
+    }
     const stats = s.stats || {};
-    $("#dailyTrades").textContent = String(d.trades === undefined ? 0 : d.trades) + " / " + String(stats.open_orders === undefined ? 0 : stats.open_orders);
-    $("#dailyLossUsed").textContent = fmt(d.loss_used_usdt, 4) + " USDT";
-    $("#dailyBuffer").textContent = fmt(d.buffer_usdt, 4) + " USDT";
+    const tradesEl = $("#dailyTrades");
+    if (tradesEl) tradesEl.textContent = String(d.trades === undefined ? 0 : d.trades) + " / " + String(stats.open_orders === undefined ? 0 : stats.open_orders);
+    const liveOpen = Number.isFinite(Number(s.live_open_order_count)) ? Number(s.live_open_order_count) : filterBySource(s.open_orders, "LIVE").length;
+    const simOpen = Number.isFinite(Number(s.sim_open_order_count)) ? Number(s.sim_open_order_count) : filterBySource(s.open_orders, "SIM").length;
+    const srcOrdersEl = $("#dailySourceOrders");
+    if (srcOrdersEl) srcOrdersEl.textContent = String(liveOpen) + " / " + String(simOpen);
+    const lossUsedEl = $("#dailyLossUsed");
+    if (lossUsedEl) lossUsedEl.textContent = fmt(d.loss_used_usdt, 4) + " USDT";
+    const bufferEl = $("#dailyBuffer");
+    if (bufferEl) bufferEl.textContent = fmt(d.buffer_usdt, 4) + " USDT";
   }
 
   function renderOrders(s) {
-    const orders = Array.isArray(s.orders) ? s.orders : [];
-    const openCount = Array.isArray(s.open_orders) ? s.open_orders.length : orders.filter((o) => ["OPEN", "PENDING"].includes(String(o.status || "").toUpperCase())).length;
+    // 交易记录：合并订单与成交流水（同一 local_order_id 只保留一条），共用来源与状态筛选。
+    const rawOrders = Array.isArray(s.orders) ? s.orders : [];
+    const rawPnlLog = Array.isArray(s.pnl_log) ? s.pnl_log : [];
+    const seenIds = new Set();
+    const allOrders = [];
+    rawOrders.forEach((o) => {
+      if (!o || typeof o !== 'object') return;
+      const id = String(o.local_order_id || '');
+      if (id) seenIds.add(id);
+      allOrders.push(o);
+    });
+    rawPnlLog.forEach((o) => {
+      if (!o || typeof o !== 'object') return;
+      const id = String(o.local_order_id || '');
+      if (id && seenIds.has(id)) return;
+      if (id) seenIds.add(id);
+      allOrders.push(o);
+    });
+    const statusFilterEl = $("#tradeStatusFilter");
+    const statusFilter = statusFilterEl ? String(statusFilterEl.value || "ALL").toUpperCase() : "ALL";
+    const sourceOrders = filterBySource(allOrders, sourceTabState.orders);
+    const openCount = Array.isArray(s.open_orders) ? s.open_orders.length : sourceOrders.filter((o) => ["OPEN", "PENDING"].includes(String(o.status || "").toUpperCase())).length;
+    const liveCount = Number.isFinite(Number(s.live_open_order_count))
+      ? Number(s.live_open_order_count) : filterBySource(s.open_orders, "LIVE").length;
+    const simCount = Number.isFinite(Number(s.sim_open_order_count))
+      ? Number(s.sim_open_order_count) : filterBySource(s.open_orders, "SIM").length;
     const summaryEl = $("#orderSummary");
-    if (summaryEl) summaryEl.textContent = orders.length + " 条 / 未成交 " + openCount;
+    if (summaryEl) summaryEl.textContent = allOrders.length + " 条 / 未成交 " + openCount;
+    const srcSummary = $("#orderSourceSummary");
+    if (srcSummary) srcSummary.textContent = "实盘 " + filterBySource(allOrders, "LIVE").length + "（挂单 " + liveCount + "）｜ 模拟 " + filterBySource(allOrders, "SIM").length + "（挂单 " + simCount + "）";
     const wrap = $("#ordersTableWrap");
     if (wrap) { wrap.style.overflowX = "auto"; wrap.style.webkitOverflowScrolling = "touch"; }
-    if (!orders.length) { if (wrap) wrap.innerHTML = '<div class="empty">暂无订单</div>'; return; }
+    const orders = sourceOrders.filter((o) => {
+      if (statusFilter === "ALL") return true;
+      return classifyTradeRow(o).bucket === statusFilter;
+    });
+    if (!orders.length) { if (wrap) wrap.innerHTML = '<div class="empty">当前筛选条件下暂无交易记录</div>'; bindOrderCancelButtons(); return; }
 
     function pickPnl(o) {
       const keys = ['realized_pnl', 'net_pnl', 'pnl_usdt', 'settled_pnl', 'pnl', 'profit_usdt'];
@@ -2353,35 +3140,82 @@
       return null;
     }
 
-    function fmtTimeShort(ts) {
-      const full = fmtTs(ts);
-      if (!full || full === '--') return '--';
-      // fmtTs returns zh-CN locale string; keep clear non-wrapping form. Try to compact.
-      const d = (function(){
-        if (ts === null || ts === undefined || ts === '') return null;
-        if (typeof ts === 'number') { const ms = ts < 1e12 ? ts * 1000 : ts; const x=new Date(ms); return isNaN(x.getTime())?null:x; }
-        const s = String(ts).trim();
-        if (/^-?\d+(\.\d+)?$/.test(s)) { const n=Number(s); if(!Number.isFinite(n)) return null; const ms=n<1e12?n*1000:n; const x=new Date(ms); return isNaN(x.getTime())?null:x; }
-        const x=new Date(s); return isNaN(x.getTime())?null:x;
-      })();
-      if (!d) return full;
-      const pad = (n) => String(n).padStart(2,'0');
-      return `${pad(d.getMonth()+1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    function findSettlementPosition(o) {
+      const mid = String(o && o.market_id || '');
+      if (!mid) return null;
+      const lists = [
+        (s && s.settlement && Array.isArray(s.settlement.positions)) ? s.settlement.positions : [],
+        Array.isArray(s && s.live_settlement_positions) ? s.live_settlement_positions : [],
+        Array.isArray(s && s.sim_settlement_positions) ? s.sim_settlement_positions : [],
+      ];
+      for (const list of lists) {
+        const sp = list.find((x) => String(x && x.market_id || '') === mid);
+        if (sp) return sp;
+      }
+      return null;
     }
 
-    let html = '<table style="min-width:560px;table-layout:fixed;width:100%;">'
+    function classifyTradeRow(o) {
+      const status = String(o && (o.status || o.order_status || o.state) || '').toUpperCase();
+      const side = String(o && (o.side || o.order_side) || '').toUpperCase();
+      const purpose = String(o && (o.purpose || o.order_purpose || o.action) || '').toUpperCase();
+      const unsettledByStatus = ['OPEN', 'PENDING', 'ACTIVE', 'UNSETTLED', 'PARTIALLY_FILLED', 'MATCHED', 'LIVE', 'SUBMITTED'].includes(status);
+      const settledByStatus = ['SETTLED', 'RESOLVED', 'CLOSED', 'FILLED_SETTLED'].includes(status);
+      const pnlInfo = pickPnl(o);
+      let pnl = pnlInfo.value;
+      const filledQtyNum = Number(o && (o.filled_qty ?? o.qty_filled ?? o.matched_qty ?? 0));
+      const isCancelled = status === 'CANCELLED';
+      const isCancelledUnfilled = (isCancelled && (!Number.isFinite(filledQtyNum) || filledQtyNum <= 0))
+        || String(o && o.display_status || '').toUpperCase() === 'CANCELLED_UNFILLED';
+      const cancelledLabel = String(o && o.display_status_label || '已撤单（未扣款）');
+      const isEntryLike = (purpose === 'ENTRY' || side === 'BUY');
+      const isFilledEntry = isEntryLike && (status === 'FILLED' || status === 'PARTIALLY_FILLED');
+      const isExitFilled = side === 'SELL' && status === 'FILLED';
+      const sp = findSettlementPosition(o);
+      const spPhase = String(sp && sp.phase || '').toUpperCase();
+      const spSettled = spPhase === 'SETTLED' || spPhase === 'MANUAL_CLOSED' || Boolean(sp && sp.settlement_basis);
+      const spCloseReason = String(sp && sp.close_reason || '').toUpperCase();
+      const closeReason = String(o && (o.close_reason || o.settlement_close_reason) || '').toUpperCase() || spCloseReason;
+      const settlementPhase = String(o && o.settlement_phase || '').toUpperCase() || spPhase;
+      const settledAtRaw = o && (o.settled_at ?? o.settledAt ?? null);
+      const hasSettledAt = !(settledAtRaw === null || settledAtRaw === undefined || settledAtRaw === '' || Number(settledAtRaw) === 0);
+      const hasOutcomeResult = !!(o && (o.outcome_result || o.resolved_outcome || o.winning_outcome));
+      const explicitSettled = settledByStatus || settlementPhase === 'SETTLED' || spSettled || hasSettledAt || isExitFilled
+        || (hasOutcomeResult && pnlInfo.settled);
+      const spNet = sp ? Number(sp.net_pnl) : NaN;
+      if (isEntryLike && spSettled && pnl === 0 && Number.isFinite(spNet)) pnl = spNet;
+      const isExpiredUnresolved = closeReason === 'EXPIRED_UNRESOLVED' && !explicitSettled;
+      let marketEnded = false;
+      try {
+        const marketId = String(o && o.market_id || '');
+        const endTs = Number((sp && (sp.end_ts ?? sp.market_end_ts)) ?? (s.market && s.market.market_id === marketId ? s.market.end_ts : (s.market ? s.market.end_ts : null)));
+        const nowSec = Number(s.now || s.server_time_ts || (Date.now() / 1000));
+        if (Number.isFinite(endTs) && endTs > 0 && Number.isFinite(nowSec) && nowSec >= endTs - 0.001) marketEnded = true;
+      } catch (_) {}
+      let bucket = 'OPEN';
+      if (isCancelled && !explicitSettled) bucket = 'CANCELLED';
+      else if (explicitSettled) bucket = 'SETTLED';
+      return {
+        bucket, explicitSettled, isCancelled, isCancelledUnfilled, cancelledLabel, pnl, status,
+        unsettledByStatus, settledByStatus, isEntryLike, isFilledEntry, isExitFilled,
+        isExpiredUnresolved, marketEnded, closeReason, settlementPhase,
+      };
+    }
+
+    let html = '<table class="trade-table orders-table" style="width:100%;min-width:760px;table-layout:fixed;font-size:11px;">'
       + '<colgroup>'
-      + '<col style="width:22%">'  // 时间
-      + '<col style="width:16%">'  // 方向/动作
-      + '<col style="width:16%">'  // 买入/成交价
-      + '<col style="width:20%">'  // 投入资金
-      + '<col style="width:26%">'  // 盈亏结果
+      + '<col style="width:140px">'  // 时间
+      + '<col style="width:110px">'  // 方向/动作
+      + '<col style="width:90px">'   // 买入/成交价
+      + '<col style="width:120px">'  // 投入资金
+      + '<col style="width:180px">'  // 盈亏结果
+      + '<col style="width:120px">'  // 来源（保证 badge 完整显示，不被 ellipsis 裁切）
       + '</colgroup>'
-      + '<thead><tr><th>时间</th><th>方向</th><th class="num">买入/成交价</th><th class="num">投入资金</th><th class="num">盈亏结果</th></tr></thead><tbody>';
+      + '<thead><tr><th>时间</th><th>方向</th><th class="num">价格</th><th class="num">投入</th><th class="num">盈亏结果</th><th>来源</th></tr></thead><tbody>';
 
     orders.slice(0, 50).forEach((o) => {
       const rawTs = o.created_at ?? o.filled_at ?? o.updated_at ?? o.ts ?? o.time ?? o.timestamp ?? null;
-      const tsText = fmtTimeShort(rawTs);
+      const tsText = formatShortTime(rawTs);
 
       const outcome = String(o.outcome || o.side_outcome || "").toUpperCase();
       const side = String(o.side || o.order_side || '').toUpperCase();
@@ -2404,10 +3238,10 @@
       }
 
       let dirHtml = '<span class="muted">--</span>';
-      if (outcome === 'YES') dirHtml = '<span class="pill green" style="min-width:44px;text-align:center;">买涨</span>';
-      if (outcome === 'NO') dirHtml = '<span class="pill red" style="min-width:44px;text-align:center;">买跌</span>';
+      if (outcome === 'YES') dirHtml = '<span class="pill green" style="min-width:40px;text-align:center;">买涨</span>';
+      if (outcome === 'NO') dirHtml = '<span class="pill red" style="min-width:40px;text-align:center;">买跌</span>';
       if (actionLabel) {
-        dirHtml += '<div class="' + esc(actionCls) + '" style="font-size:10px;line-height:1.2;margin-top:3px;white-space:nowrap;">' + esc(actionLabel) + '</div>';
+        dirHtml += '<div class="' + esc(actionCls) + '" style="font-size:10px;line-height:1.2;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(actionLabel) + '</div>';
       }
 
       const qtyVal = pickQty(o);
@@ -2419,88 +3253,297 @@
       const investedText = Number.isFinite(Number(costVal)) ? (fmt(Number(costVal), 2) + ' USDT') : '--';
       const priceHint = (side === 'SELL') ? '成交价' : '买入价';
 
-      const status = String(o.status || o.order_status || o.state || '').toUpperCase();
-      const unsettledByStatus = ['OPEN', 'PENDING', 'ACTIVE', 'UNSETTLED', 'PARTIALLY_FILLED', 'MATCHED', 'LIVE', 'SUBMITTED'].includes(status);
-      const settledByStatus = ['SETTLED', 'RESOLVED', 'CLOSED', 'FILLED_SETTLED'].includes(status);
-      const pnlInfo = pickPnl(o);
-      const pnl = pnlInfo.value;
-      const isFilledEntry = (purpose === 'ENTRY' && status === 'FILLED');
-      const filledQtyNum = Number(o.filled_qty ?? o.qty_filled ?? o.matched_qty ?? 0);
-      const isCancelledUnfilled = (status === 'CANCELLED' && (!Number.isFinite(filledQtyNum) || filledQtyNum <= 0))
-        || String(o.display_status || '').toUpperCase() === 'CANCELLED_UNFILLED';
-      const cancelledLabel = String(o.display_status_label || '????????');
-
-      // Settlement view enrichment (from engine snapshot) + best-effort expiry detection
-      const closeReason = String(o.close_reason || o.settlement_close_reason || '').toUpperCase();
-      const settlementPhase = String(o.settlement_phase || '').toUpperCase();
-      const settledAtRaw = o.settled_at ?? o.settledAt ?? null;
-      const hasSettledAt = !(settledAtRaw === null || settledAtRaw === undefined || settledAtRaw === '' || Number(settledAtRaw) === 0);
-      const hasOutcomeResult = !!(o.outcome_result || o.resolved_outcome || o.winning_outcome);
-      const explicitSettled = settledByStatus || settlementPhase === 'SETTLED' || hasSettledAt || (hasOutcomeResult && Number.isFinite(pnl));
-      const isExpiredUnresolved = closeReason === 'EXPIRED_UNRESOLVED' || (settlementPhase === 'PENDING_SETTLEMENT' && closeReason === 'EXPIRED_UNRESOLVED');
-
-      // Determine if market ended for this order (best-effort)
-      let marketEnded = false;
-      try {
-        const marketId = String(o.market_id || '');
-        const spList = Array.isArray(s.settlement && s.settlement.positions) ? s.settlement.positions : [];
-        const sp = spList.find((x) => String(x && x.market_id || '') === marketId);
-        const endTs = Number((sp && (sp.end_ts ?? sp.market_end_ts)) ?? (s.market && s.market.market_id === marketId ? s.market.end_ts : (s.market ? s.market.end_ts : null)));
-        const nowSec = Number(s.now || s.server_time_ts || (Date.now() / 1000));
-        if (Number.isFinite(endTs) && endTs > 0 && Number.isFinite(nowSec) && nowSec >= endTs - 0.001) {
-          marketEnded = true;
-        }
-      } catch (_) {}
-
+      const info = classifyTradeRow(o);
+      const pnl = info.pnl;
+      const closeReasonU = String(o && (o.close_reason || o.settlement_close_reason || o.result_reason) || '').toUpperCase();
+      const simFallback = closeReasonU === 'SIM_FALLBACK' || closeReasonU === 'SIM_FALLBACK_LOSS' || closeReasonU === 'SIM_FALLBACK_MID';
+      const simFallbackBadge = simFallback ? '<span class="pill" style="margin-left:4px;font-size:9px;padding:0 4px;border-color:#d8b26a;color:#8a5a00;background:#fff8e8;">SIM兜底</span>' : '';
       let pnlHtml = '<span class="muted">--</span>';
-      if (isCancelledUnfilled) {
-        pnlHtml = '<span class="muted" style="font-weight:600;" title="' + esc(cancelledLabel) + '">' + esc(cancelledLabel) + '</span>';
-      } else if (Number.isFinite(pnl) && (pnl !== 0 || explicitSettled)) {
-        // 已拿到结算值（含 0 / 正 / 负，尤其到期全损负值）：直接显示
-        if (pnl === 0 && explicitSettled) {
-          pnlHtml = '<span class="muted" style="font-weight:600;" title="已结算（净盈亏为 0）">0.0000 USDT</span>';
+      if (info.isCancelledUnfilled) {
+        pnlHtml = '<span class="muted" style="font-weight:600;" title="' + esc(info.cancelledLabel) + '">' + esc(info.cancelledLabel) + '</span>';
+      } else if (info.isCancelled && !info.explicitSettled) {
+        pnlHtml = '<span class="muted" style="font-weight:600;">已撤单</span>';
+      } else if (!info.explicitSettled && (!Number.isFinite(pnl) || pnl === 0)) {
+        // 未结算/挂单/开仓：显示状态文案，不显示伪 0.0000 USDT
+        if (info.isExpiredUnresolved) {
+          pnlHtml = '<span class="amber" style="font-weight:600;" title="已到期但未收到官方结算回写；等待官方结果或模拟兜底结算">已到期·待回写</span>';
+        } else if (info.marketEnded) {
+          pnlHtml = '<span class="muted" style="font-weight:600;" title="已到期但尚未拿到官方结算回写；等待官方结果或模拟兜底结算">待结算</span>';
+        } else if (info.isFilledEntry || info.status === 'OPEN' || info.status === 'PARTIALLY_FILLED' || info.status === 'ACTIVE' || info.status === 'MATCHED') {
+          pnlHtml = '<span class="muted" style="font-weight:600;" title="已成交开仓，等待平仓或官方结算回写">持仓中</span>';
+        } else {
+          pnlHtml = '<span class="muted" style="font-weight:600;" title="等待官方结算回写">待结算</span>';
+        }
+      } else if (Number.isFinite(pnl)) {
+        if (pnl === 0) {
+          pnlHtml = '<span class="muted" style="font-weight:600;" title="' + (simFallback ? 'SIM兜底结算（净盈亏为 0）' : '官方结算（净盈亏为 0）') + '">0.0000 USDT</span>' + simFallbackBadge;
         } else {
           const isProfit = pnl > 0;
           const sign = isProfit ? '+' : '';
           const cls = isProfit ? 'green' : 'red';
-          pnlHtml = '<span class="' + cls + '" style="font-weight:700;">' + sign + fmt(pnl, 4) + ' USDT</span>';
-        }
-      } else if (isFilledEntry && isExpiredUnresolved) {
-        // 已过期但未拿到官方结算回写
-        pnlHtml = '<span class="amber" style="font-weight:600;" title="已到期但未收到官方结算回写；等待官方结果或 SIM 兜底结算（不冒充已结算盈亏）">已到期·待回写</span>';
-      } else if (isFilledEntry && marketEnded && !explicitSettled) {
-        // 已过期未结算
-        pnlHtml = '<span class="muted" style="font-weight:600;" title="已到期但尚未拿到官方结算回写；等待官方结果或 SIM 兜底结算">待结算</span>';
-      } else if (isFilledEntry && !explicitSettled) {
-        // 当前周期未过期且未结算
-        pnlHtml = '<span class="muted" style="font-weight:600;" title="已成交开仓，等待平仓或官方结算回写">持仓中</span>';
-      } else if (Number.isFinite(pnl) && pnl === 0) {
-        if (settledByStatus) {
-          pnlHtml = '<span class="muted" style="font-weight:600;">0.0000 USDT</span>';
-        } else {
-          pnlHtml = '<span class="muted" style="font-weight:600;" title="已成交/待结算，等待官方结算回写">待结算</span>';
+          pnlHtml = '<span class="' + cls + '" style="font-weight:700;" title="' + (simFallback ? 'SIM兜底结算' : '官方结算') + '">' + sign + fmt(pnl, 4) + ' USDT</span>' + simFallbackBadge;
         }
       } else {
-        // No numeric pnl field
-        if (unsettledByStatus || !settledByStatus) {
-          pnlHtml = '<span class="muted" style="font-weight:600;" title="待结算/等待回写">待结算</span>';
-        } else {
-          pnlHtml = '<span class="muted">--</span>';
-        }
+        pnlHtml = '<span class="muted" style="font-weight:600;" title="等待官方结算回写">待结算</span>';
       }
 
       html += '<tr>'
-        + '<td class="mono" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="' + esc(tsText) + '">' + esc(tsText) + '</td>'
-        + '<td style="white-space:nowrap;">' + dirHtml + '</td>'
-        + '<td class="num mono" style="white-space:nowrap;" title="' + esc(priceHint + ': ' + entryPriceText) + '">' + esc(entryPriceText) + '</td>'
-        + '<td class="num" style="white-space:nowrap;">' + esc(investedText) + '</td>'
-        + '<td class="num" style="white-space:nowrap;">' + pnlHtml + '</td>'
+        + '<td class="mono time-cell" title="' + esc(tsText) + '">' + esc(tsText) + '</td>'
+        + '<td style="white-space:nowrap;overflow:visible;text-overflow:clip;">' + dirHtml + '</td>'
+        + '<td class="num mono amount-cell" title="' + esc(priceHint + ': ' + entryPriceText) + '">' + esc(entryPriceText) + '</td>'
+        + '<td class="num amount-cell">' + esc(investedText) + '</td>'
+        + '<td class="num pnl-cell" title="' + esc(pnlHtml.replace(/<[^>]*>/g, '')) + '">' + pnlHtml + '</td>'
+        + '<td class="source-cell">' + sourceBadge(o) + '</td>'
         + '</tr>';
     });
 
     html += '</tbody></table>';
     if (wrap) wrap.innerHTML = html; else warnDomOnce('dom:ordersTableWrap', '[predict] missing DOM #ordersTableWrap for innerHTML render');
     bindOrderCancelButtons();
+  }
+
+  function pickRealizedPnl(o) {
+    if (!o || typeof o !== 'object') return null;
+    for (const k of ['realized_pnl', 'net_pnl', 'pnl_usdt', 'settled_pnl', 'pnl', 'profit_usdt']) {
+      if (Object.prototype.hasOwnProperty.call(o, k)) {
+        const v = Number(o[k]);
+        if (Number.isFinite(v)) return v;
+      }
+    }
+    return null;
+  }
+
+  function renderPnlLog(s) {
+    const all = Array.isArray(s.pnl_log) ? s.pnl_log : [];
+    const items = filterBySource(all, sourceTabState.pnl);
+    function totals(list) {
+      let sum = 0;
+      let settled = 0;
+      list.forEach((o) => {
+        const v = pickRealizedPnl(o);
+        if (Number.isFinite(v)) { sum += v; settled += 1; }
+      });
+      return { count: list.length, settled: settled, sum: sum };
+    }
+    const live = totals(filterBySource(all, 'LIVE'));
+    const sim = totals(filterBySource(all, 'SIM'));
+    const fmtSum = (t) => t.count + ' 笔 / ' + (t.settled ? ((t.sum >= 0 ? '+' : '') + fmt(t.sum, 4) + ' USDT') : '--');
+    // 兼容旧宿主：历史布局曾挂载 #pnlLogSummary / #pnlLogTableWrap；当前无独立 pnl 流水宿主时安全跳过，避免引用不存在的 DOM ID。
+    const wrap = $('#pnlLogTableWrap');
+    if (!wrap) return;
+    const summaryEl = $('#pnlLogSummary');
+    if (summaryEl) summaryEl.textContent = '实盘 ' + fmtSum(live) + ' ｜ 模拟 ' + fmtSum(sim);
+    wrap.style.overflowX = 'auto';
+    wrap.style.webkitOverflowScrolling = 'touch';
+    if (!items.length) { wrap.innerHTML = '<div class="empty">当前来源下暂无盈亏流水</div>'; return; }
+    let html = '<table style="min-width:620px;table-layout:fixed;width:100%;">'
+      + '<colgroup>'
+      + '<col style="width:15%"><col style="width:13%"><col style="width:24%"><col style="width:12%"><col style="width:14%"><col style="width:22%">'
+      + '</colgroup>'
+      + '<thead><tr><th>时间</th><th>来源</th><th>市场 / 动作</th><th>方向</th><th class="num">数量</th><th class="num">已实现盈亏</th></tr></thead><tbody>';
+    items.slice(0, 50).forEach((o) => {
+      const rawTs = o.created_at ?? o.filled_at ?? o.updated_at ?? null;
+      const title = String(o.market_title || o.market_id || '--');
+      const label = String(o.label || o.purpose || (String(o.side || '').toUpperCase() === 'BUY' ? '建仓' : '平仓'));
+      const qtyRaw = Number(o.filled_qty ?? o.qty ?? o.original_qty ?? NaN);
+      const qtyText = Number.isFinite(qtyRaw) && qtyRaw > 0 ? fmt(qtyRaw, 4) : '--';
+      const pnl = pickRealizedPnl(o);
+      const pnlText = Number.isFinite(pnl) ? ((pnl >= 0 ? '+' : '') + fmt(pnl, 4) + ' USDT') : '--';
+      const cls = Number.isFinite(pnl) ? (pnl >= 0 ? 'green' : 'red') : 'muted';
+      const outcome = String(o.outcome || '').toUpperCase();
+      const dirHtml = outcome === 'YES' ? '<span class="pill green">买涨</span>'
+        : (outcome === 'NO' ? '<span class="pill red">买跌</span>' : '<span class="muted">--</span>');
+      html += '<tr>'
+        + '<td class="mono" style="white-space:nowrap;">' + esc(formatShortTime(rawTs)) + '</td>'
+        + '<td style="white-space:nowrap;">' + sourceBadge(o) + '</td>'
+        + '<td style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="' + esc(title + ' · ' + label) + '">' + esc(title) + ' <span class="dim">' + esc(label) + '</span></td>'
+        + '<td style="white-space:nowrap;">' + dirHtml + '</td>'
+        + '<td class="num mono" style="white-space:nowrap;">' + esc(qtyText) + '</td>'
+        + '<td class="num mono ' + cls + '" style="white-space:nowrap;font-weight:650;">' + esc(pnlText) + '</td>'
+        + '</tr>';
+    });
+    html += '</tbody></table>';
+    wrap.innerHTML = html;
+  }
+
+  function renderSettlementLedger(s, sourceTab) {
+    const wrap = $("#settlementLedgerWrap");
+    const summary = $("#settlementLedgerSummary");
+    if (!wrap) return;
+    wrap.style.overflowX = "auto";
+    wrap.style.webkitOverflowScrolling = "touch";
+
+    const rawLedger = (s.settlement && Array.isArray(s.settlement.ledger)) ? s.settlement.ledger : [];
+    const annotate = (rows, source) => (Array.isArray(rows) ? rows : []).map((row) => Object.assign({}, row, { record_source: source }));
+    const liveRows = annotate(
+      Array.isArray(s.live_settlement_ledger) ? s.live_settlement_ledger : filterBySource(rawLedger, "LIVE"),
+      "LIVE"
+    );
+    const simRows = annotate(
+      Array.isArray(s.sim_settlement_ledger) ? s.sim_settlement_ledger : filterBySource(rawLedger, "SIM"),
+      "SIM"
+    );
+    let rows;
+    if (sourceTab === "LIVE") rows = liveRows;
+    else if (sourceTab === "SIM") rows = simRows;
+    else rows = liveRows.concat(simRows);
+    rows = rows.slice().sort((a, b) => {
+      const ta = Number(a.resolved_at || a.created_at || 0);
+      const tb = Number(b.resolved_at || b.created_at || 0);
+      return tb - ta;
+    }).slice(0, 50);
+
+    if (summary) summary.textContent = "账本 LIVE " + liveRows.length + " / SIM " + simRows.length + " · 当前 " + rows.length + " 条";
+    if (!rows.length) {
+      wrap.innerHTML = '<div class="empty">当前来源下暂无结算账本记录（账本与结算展示表分离）</div>';
+      return;
+    }
+
+    let html = '<table class="trade-table ledger-table" style="width:100%;min-width:880px;table-layout:fixed;font-size:11px;">'
+      + '<colgroup>'
+      + '<col style="width:155px"><col style="width:92px"><col style="width:170px"><col style="width:105px"><col style="width:115px"><col style="width:125px"><col style="width:128px">'
+      + '</colgroup>'
+      + '<thead><tr><th>结算时间</th><th>来源</th><th>市场 / 结算键</th><th>方向</th><th class="num">投入</th><th>阶段 / 原因</th><th class="num">账本净盈亏</th></tr></thead><tbody>';
+    rows.forEach((r) => {
+      const ts = r.resolved_at || r.created_at || null;
+      const timeText = ts ? fmtBjtDateTime(Number(ts)) : "--";
+      const outcome = String(r.outcome || "").toUpperCase();
+      const dirHtml = outcome === "YES"
+        ? '<span class="pill green">买涨 YES</span>'
+        : (outcome === "NO" ? '<span class="pill red">买跌 NO</span>' : '<span class="muted">--</span>');
+      const entryAmt = Number.isFinite(Number(r.entry_price)) && Number.isFinite(Number(r.qty))
+        ? fmt(Number(r.entry_price) * Number(r.qty), 4) + " USDT"
+        : "--";
+      const net = Number(r.net_pnl);
+      const netText = Number.isFinite(net) ? ((net >= 0 ? "+" : "") + fmt(net, 4) + " USDT") : "--";
+      const netCls = Number.isFinite(net) ? (net >= 0 ? "green" : "red") : "muted";
+      const phase = String(r.phase || "SETTLED").toUpperCase();
+      const reason = String(r.close_reason || "");
+      const reasonU = reason.toUpperCase();
+      const reasonLabel = reasonU === "SIM_FALLBACK_LOSS" ? "SIM 兜底全损"
+        : (reasonU === "SIM_FALLBACK_MID" ? "SIM 兜底(中价)"
+        : (reasonU === "SIM_FALLBACK" ? "SIM 兜底结算"
+        : (reasonU === "KLINE_SETTLED" ? "K线推导结算" : reason)));
+      const phaseText = (reasonU === "SIM_FALLBACK_LOSS" || reasonU === "SIM_FALLBACK" || reasonU === "SIM_FALLBACK_MID") ? "已结算（SIM 兜底）"
+        : (phase === "SETTLED" ? "已结算" : (phase === "MANUAL_CLOSED" ? "手动平仓" : phase || "已结算"));
+      const keyText = String(r.settlement_key || "");
+      const marketText = String(r.market_id || "--");
+      html += '<tr class="row-' + (r.record_source === "SIM" ? "sim" : "live") + '">'
+        + '<td class="mono time-cell" title="' + esc(timeText) + '">' + esc(timeText) + '</td>'
+        + '<td class="source-cell">' + sourceBadge(r) + '</td>'
+        + '<td class="amount-cell" style="white-space:normal;overflow-wrap:anywhere;" title="' + esc(marketText + (keyText ? " · " + keyText : "")) + '">'
+        +   '<div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(marketText) + '</div>'
+        +   (keyText ? '<div class="dim mono" style="font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(keyText) + '</div>' : '')
+        + '</td>'
+        + '<td>' + dirHtml + '</td>'
+        + '<td class="num amount-cell">' + esc(entryAmt) + '</td>'
+        + '<td title="' + esc(reason) + '"><span style="white-space:nowrap;">' + esc(phaseText) + '</span>' + (reasonLabel ? '<div class="dim" style="font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(reasonLabel) + '</div>' : '') + '</td>'
+        + '<td class="num pnl-cell ' + netCls + '" style="font-weight:700;">' + netText + '</td>'
+        + '</tr>';
+    });
+    html += '</tbody></table>';
+    wrap.innerHTML = html;
+  }
+
+  function renderSettlementPositions(s) {
+    const st = s.settlement || {};
+    const all = Array.isArray(st.positions) ? st.positions : [];
+    const sourceTab = sourceTabState.settlement || "LIVE";
+    const items = filterBySource(all, sourceTab);
+    const liveCount = Array.isArray(s.live_settlement_positions) ? s.live_settlement_positions.length : filterBySource(all, 'LIVE').length;
+    const simCount = Array.isArray(s.sim_settlement_positions) ? s.sim_settlement_positions.length : filterBySource(all, 'SIM').length;
+    const summaryEl = $('#settlementSourceSummary');
+    if (summaryEl) summaryEl.textContent = '实盘 ' + liveCount + ' ｜ 模拟 ' + simCount;
+    const wrap = $('#settlementPositionsTableWrap');
+    if (wrap) { wrap.style.overflowX = 'auto'; wrap.style.webkitOverflowScrolling = 'touch'; }
+
+    // Color helper: LIVE=green, SIM=orange
+    const sourceColor = (p) => {
+      const src = String(p.record_source || p.source || '').toUpperCase();
+      return src === 'LIVE' ? 'green' : (src === 'SIM' ? 'orange' : 'muted');
+    };
+    const phaseText = (p) => {
+      const phase = String(p.phase || '').toUpperCase();
+      const cr = String(p.close_reason || '').toUpperCase();
+      if (cr === 'SIM_FALLBACK_LOSS' || cr === 'SIM_FALLBACK' || cr === 'SIM_FALLBACK_MID') return '已结算（SIM 兜底）';
+      if (p.settlement_basis || cr === 'KLINE_SETTLED') return '已结算（K线）';
+      if (cr === 'EXPIRED_UNRESOLVED' && phase !== 'SETTLED') return '已到期·待结算';
+      if (phase === 'PENDING_SETTLEMENT') return '待结算（轮询中）';
+      return ({ SETTLED: '已结算', OPEN: '持仓中', TP1_DONE: '持仓中', MANUAL_CLOSED: '手动平仓' })[phase] || phase || '--';
+    };
+
+    const rows = items.slice(0, 50);
+    let html = '';
+    if (!rows.length) {
+      html = '<div class="empty">当前来源下暂无结算持仓</div>';
+    } else {
+      // 仅渲染：买入时间、买入金额、买入价格、最终盈亏
+      html = '<table class="trade-table settlement-table" style="table-layout:fixed;width:100%;min-width:780px;font-size:11px;">'
+        + '<colgroup>'
+        + '<col style="width:170px"><col style="width:130px"><col style="width:90px"><col style="width:180px"><col style="width:120px">'
+        + '</colgroup>'
+        + '<thead><tr><th>买入时间</th><th class="num">买入金额</th><th class="num">买入价格</th><th class="num">最终盈亏</th><th>来源</th></tr></thead><tbody>';
+      rows.forEach((p) => {
+        // 买入时间：settled_at 优先，否则 end_ts；统一经 BJT helper 解析秒/毫秒/ISO
+        const entryTime = p.settled_at
+          ? fmtBjtDateTime(Number(p.settled_at))
+          : (p.end_ts ? fmtBjtDateTime(Number(p.end_ts)) : '--');
+        // 买入金额：original_qty × entry_price (USDT)
+        const qtyForAmount = Number(p.original_qty || p.remaining_qty);
+        const entryAmt = Number.isFinite(Number(p.entry_price)) && Number.isFinite(qtyForAmount)
+          ? fmt(Number(p.entry_price) * qtyForAmount, 4) + ' USDT'
+          : '--';
+        // 买入价格：entry_price
+        const entryPrice = Number.isFinite(Number(p.entry_price)) ? fmtPx(p.entry_price) : '--';
+        // 最终盈亏：仅已结算显示 net_pnl；未结算显示“持仓中”，绝不用 0 冒充最终盈亏
+        const phase = String(p.phase || '').toUpperCase();
+        const settled = ['SETTLED', 'MANUAL_CLOSED'].includes(phase);
+        let netText = '--';
+        let netCls = 'muted';
+        if (!settled) {
+          if (phase === 'PENDING_SETTLEMENT') netText = '持仓中（待结算）';
+          else if (phase === 'OPEN' || phase === 'TP1_DONE') netText = '持仓中';
+          else netText = '--';
+        } else if (p.net_pnl !== null && p.net_pnl !== undefined && p.net_pnl !== '' && Number.isFinite(Number(p.net_pnl))) {
+          const netRaw = Number(p.net_pnl);
+          netText = (netRaw >= 0 ? '+' : '') + fmt(netRaw, 4) + ' USDT';
+          netCls = netRaw >= 0 ? 'green' : 'red';
+        }
+        const src = String(p.record_source || p.source || '').toUpperCase();
+        html += '<tr class="row-' + (src === 'SIM' ? 'sim' : 'live') + '">'
+          + '<td class="mono time-cell" title="' + esc(entryTime) + '">' + esc(entryTime) + '</td>'
+          + '<td class="num amount-cell">' + esc(entryAmt) + '</td>'
+          + '<td class="num amount-cell">' + esc(entryPrice) + '</td>'
+          + '<td class="num pnl-cell ' + netCls + '" style="font-weight:600;" title="' + esc(netText) + '">' + esc(netText) + '</td>'
+          + '<td class="source-cell">' + sourceBadge(p) + '</td>'
+          + '</tr>';
+      });
+      html += '</tbody></table>';
+    }
+    if (wrap) wrap.innerHTML = html;
+
+    // 明确标注：这是当前筛选表格已结算行的前端求和，仅作视觉参考；
+    // 总览/顶栏盈亏只使用后端 live/sim_*_realized_pnl 字段，不能用这里覆盖。
+    const totalEl = $("#settlementTableTotal");
+    if (totalEl) {
+      let tableSum = 0;
+      let settledRows = 0;
+      rows.forEach((p) => {
+        const phase = String(p.phase || '').toUpperCase();
+        const isSettled = ['SETTLED', 'MANUAL_CLOSED'].includes(phase);
+        const n = Number(p.net_pnl);
+        if (isSettled && Number.isFinite(n)) {
+          tableSum += n;
+          settledRows += 1;
+        }
+      });
+      const tabLabel = sourceTab === 'ALL' ? '全部来源' : (sourceTab === 'SIM' ? 'SIM' : 'LIVE');
+      totalEl.innerHTML = '表内已结算合计（仅参考）：<b>' + coreSignedUsdt(tableSum) + '</b>'
+        + '（' + settledRows + ' 行 / 当前 ' + tabLabel + ' 筛选 / 最多显示 ' + rows.length + ' 行）'
+        + '；这是表格行求和，不是后端账本基线，也不覆盖 LIVE/SIM 今日与历史累计字段。';
+    }
+
+    renderSettlementLedger(s, sourceTab);
   }
 
   function renderStair(s) {
@@ -2511,12 +3554,23 @@
     const auth = s.auth || {};
     const posList = Array.isArray(s.positions) ? s.positions : [];
     const active = posList.filter((p) => p.state !== "FLAT" && p.lifecycle_state !== "SETTLED" && p.lifecycle_state !== "MANUAL_CLOSED").length;
+    // Canonical source: money_management (mm) -> config -> stair view. Keeps top bar / KPI / bottom panel consistent.
+    const mode = String(mm.mode || cfg.money_management_mode || st.mode || "FLAT").toUpperCase();
+    const level = Math.max(1, Math.round(Number(mm.level || st.level || ((Number(st.index) || 0) + 1) || 1)));
+    const ladder = Array.isArray(st.ladder) ? st.ladder : (Array.isArray(mm.ladder) ? mm.ladder : (Array.isArray(cfg.stair_ladder) ? cfg.stair_ladder : []));
+    const ladderLen = ladder.length || Number(mm.ladder_length) || 0;
+    const mult = Number.isFinite(Number(mm.multiplier)) ? Number(mm.multiplier)
+      : (Number.isFinite(Number(st.multiplier)) ? Number(st.multiplier)
+      : (ladder[level - 1] !== undefined ? Number(ladder[level - 1]) : 1));
+    const baseUsdt = Number.isFinite(Number(mm.base_order_usdt)) ? Number(mm.base_order_usdt)
+      : (Number.isFinite(Number(cfg.base_order_usdt)) ? Number(cfg.base_order_usdt) : Number(cfg.order_usdt));
     let html = "";
-    html += statusRow("资金管理模式", esc(st.mode || cfg.money_management_mode || "FLAT") + " · 档位 " + esc(st.level || 1) + " · 倍率 " + fmt(st.multiplier, 2));
-    html += statusRow("楼梯倍率表", esc((Array.isArray(st.ladder) ? st.ladder : (cfg.stair_ladder || [])).join(" → ")));
+    html += statusRow("资金管理模式", esc(mode) + " · 档位 " + esc(level) + " / " + esc(ladderLen || "-") + " · 倍率 " + fmt(mult, 2) + "x");
+    html += statusRow("基础金额 / 当前档位预算", fmt(baseUsdt, 2) + " USDT × " + fmt(mult, 2) + " = <b>" + fmt((Number.isFinite(baseUsdt) ? baseUsdt : 0) * (Number.isFinite(mult) ? mult : 1), 2) + " USDT</b>");
+    html += statusRow("楼梯倍率表", esc((ladder || []).join(" → ")));
     html += statusRow("盈利后策略 / 最近 PnL", esc(st.win_policy || cfg.stair_win_policy || "—") + " / " + (st.last_pnl === null || st.last_pnl === undefined ? "—" : fmt(st.last_pnl, 4) + " USDT"));
     html += statusRow("最近幂等键", '<span class="mono" style="font-size:10px">' + esc(st.last_settlement_key || "—") + '</span>');
-    html += statusRow("本笔预算夹断", fmt(mm.base_order_usdt, 2) + " × " + fmt(mm.multiplier, 2) + " → max " + fmt(mm.after_max_order_usdt, 2) + " → 日额度 " + fmt(mm.after_daily_quota_usdt, 2) + " → 深度 " + fmt(mm.depth_usdt, 2) + " = <b>" + fmt(mm.final_budget_usdt, 2) + " USDT</b>");
+    html += statusRow("本笔预算夹断", fmt(mm.base_order_usdt ?? baseUsdt, 2) + " × " + fmt(mm.multiplier ?? mult, 2) + " → max " + fmt(mm.after_max_order_usdt, 2) + " → 日额度 " + fmt(mm.after_daily_quota_usdt, 2) + " → 深度 " + fmt(mm.depth_usdt, 2) + " = <b>" + fmt(mm.final_budget_usdt, 2) + " USDT</b>");
     html += statusRow("熔断锁存 / 状态", (br.latched ? "已锁存" : (br.active ? "触发中" : "未触发")) + " · 处理=" + String(br.handled) + " · 交易日 " + esc(br.trade_date || "—"), br.active || br.latched ? "amber" : "green");
     html += statusRow("账户模式 / 鉴权", esc(auth.mode || s.mode || "—") + " · authenticated=" + String(Boolean(auth.authenticated)) + " · dry_run=" + String(Boolean(s.dry_run)));
     html += statusRow("活跃持仓 / 未成交", String(active) + " / " + String((s.stats && s.stats.open_orders) || 0));
@@ -2602,11 +3656,346 @@
   function safeRender(name, fn) {
     try { fn(); } catch (e) { warnDomOnce(name, '[predict] render failed: ' + name + ' -> ' + (e && e.message ? e.message : e)); }
   }
+  function renderKpiStrip(s) {
+    s = s || {};
+    const cfg = s.config || {};
+    const market = s.market || {};
+    const timeline = s.timeline || {};
+    const mm = s.money_management || {};
+    const stair = s.stair || {};
+    const setText = (id, text) => {
+      const el = $(id);
+      if (el) el.textContent = (text === null || text === undefined) ? "" : String(text);
+    };
+    const firstNum = (...vals) => {
+      for (const v of vals) {
+        const n = Number(v);
+        if (Number.isFinite(n)) return n;
+      }
+      return null;
+    };
+    const pad2 = (n) => String(Math.trunc(Number(n) || 0)).padStart(2, "0");
+
+    // 1) 周期 / 止损窗
+    const timeframe = String(cfg.timeframe || market.timeframe || timeline.timeframe || "--");
+    setText("#statusTimeframe", timeframe);
+    const stopMin = firstNum(cfg.stop_minutes_left, timeline.stop_minutes_left);
+    const entryRatio = firstNum(cfg.entry_window_ratio, timeline.entry_window_ratio);
+    const tfBits = [];
+    if (stopMin !== null) tfBits.push("止损窗 " + stopMin + "m");
+    if (entryRatio !== null) tfBits.push("入场 " + Math.round(entryRatio * 100) + "%");
+    setText("#statusTimeframeSub", tfBits.length ? tfBits.join(" · ") : "有效止损窗 / 入场比例 —");
+
+    // 2) STAIR / FLAT 资金档位：紧凑显示 L4 · 40U
+    const mmMode = String(mm.mode || "").toUpperCase();
+    const stairMode = String(stair.mode || "").toUpperCase();
+    const isStair = mmMode === "STAIR" || stairMode === "STAIR" || String(cfg.money_management_mode || "").toUpperCase() === "STAIR";
+    let level = firstNum(mm.level, stair.level, stair.index);
+    if (level === null) level = 1;
+    level = Math.max(1, Math.round(level));
+    const ladder = Array.isArray(stair.ladder) ? stair.ladder
+      : (Array.isArray(mm.ladder) ? mm.ladder
+      : (Array.isArray(cfg.stair_ladder) ? cfg.stair_ladder : []));
+    let multiplier = firstNum(mm.multiplier, stair.multiplier);
+    if (multiplier === null && ladder[level - 1] !== undefined) multiplier = Number(ladder[level - 1]);
+    let amount = firstNum(
+      mm.display_order_usdt, mm.final_budget_usdt, mm.after_max_order_usdt, mm.after_quota_usdt, mm.raw_budget_usdt,
+      stair.order_usdt, stair.current_level_amount, stair.level_amount,
+      cfg.order_usdt, cfg.base_order_usdt
+    );
+    if ((amount === null || amount <= 0) && isStair) {
+      const base = firstNum(cfg.base_order_usdt, cfg.order_usdt);
+      if (base !== null && multiplier !== null && multiplier > 0) amount = base * multiplier;
+      else if (base !== null) amount = base;
+    }
+    if (amount === null || amount <= 0) amount = firstNum(cfg.order_usdt, cfg.base_order_usdt);
+    const compactU = (v) => {
+      if (v === null || !Number.isFinite(Number(v))) return "--";
+      const n = Number(v);
+      return (Math.abs(n) >= 100 ? n.toFixed(0) : n.toFixed(1).replace(/\.0$/, "")) + "U";
+    };
+    setText("#statusMoney", isStair
+      ? ("STAIR L" + level + " · " + compactU(amount))
+      : ("FLAT · " + compactU(amount)));
+    const ladderLen = ladder.length || firstNum(mm.ladder_length, stair.ladder_length) || 0;
+    setText("#statusMoneySub", isStair
+      ? ("倍率 " + (multiplier === null ? "--" : Number(multiplier).toFixed(2) + "x") + " · 第 " + level + "/" + (ladderLen || "-") + " 档")
+      : ("固定金额 · 倍率 " + (multiplier === null ? "1.00" : Number(multiplier).toFixed(2)) + "x"));
+
+    // 3) 冷却
+    const cooldowns = s.cooldowns || {};
+    const cdParts = [];
+    const sharesCd = firstNum(cooldowns.insufficient_shares);
+    if (sharesCd !== null && sharesCd > 0) cdParts.push("份额不足 " + Math.ceil(sharesCd) + "s");
+    const approvalCd = firstNum(cooldowns.exchange_not_approved);
+    if (approvalCd !== null && approvalCd > 0) cdParts.push("拒单/授权 " + Math.ceil(approvalCd) + "s");
+    setText("#statusCooldown", cdParts.length ? cdParts.join(" / ") : "无");
+    setText("#statusCooldownSub", cdParts.length ? "冷却中：不推进 STAIR 档位" : "拒单 / 份额不足冷却不推进档位");
+
+    // 4) 日内熔断：盈亏只取后端分来源账本字段，绝不读取结算表求和
+    const liveToday = firstNum(s.live_today_realized_pnl);
+    const simToday = firstNum(s.sim_today_realized_pnl);
+    const todayLedgerSum = (liveToday !== null && simToday !== null) ? (liveToday + simToday) : null;
+    const breaker = s.breaker || {};
+    const daily = s.daily || {};
+    const breakerActive = Boolean(breaker.active || breaker.latched || daily.circuit_breaker);
+    const maxLoss = firstNum(breaker.max_daily_loss_usdt, daily.max_daily_loss_usdt, cfg.max_daily_loss_usdt);
+    setText("#statusBreaker", breakerActive ? "已触发 / 锁存" : "正常");
+    const breakerCard = $("#statusBreakerCard");
+    if (breakerCard) breakerCard.classList.toggle("risk-breaker", breakerActive);
+    const ledgerPnlText = todayLedgerSum === null
+      ? "账本今日 L+S --"
+      : "账本今日 L+S " + (todayLedgerSum >= 0 ? "+" : "") + todayLedgerSum.toFixed(2) + "U";
+    setText("#statusBreakerSub", ledgerPnlText + (maxLoss !== null
+      ? " / 日亏上限 " + Number(maxLoss).toFixed(0) + "U"
+      : " / 上限 --"));
+
+    // 5) 执行方式：MARKET 跳过折价上限，但仍保留预算/深度/冷却/熔断
+    const autoType = String(cfg.auto_order_type || "DISCOUNT_LIMIT").trim().toUpperCase();
+    const isMarketExec = autoType === "MARKET" || autoType === "MARKET_BUY";
+    setText("#statusOrderType", isMarketExec ? "MARKET" : "DISCOUNT");
+    setText("#statusOrderTypeSub", isMarketExec ? "MARKET：跳过折价上限，保留风控" : "DISCOUNT_LIMIT：折价 / 上限 / 深度 / 熔断生效");
+
+    // 顶栏市场 ID 与周期倒计时
+    const marketId = String(market.market_id || "");
+    const topMarket = $("#topMarketId");
+    if (topMarket) {
+      topMarket.textContent = marketId ? ("市场 " + marketId) : "市场 —";
+      topMarket.title = marketId ? ("当前市场 ID：" + marketId) : "等待市场 ID";
+    }
+    const remaining = firstNum(timeline.remaining_seconds, market.remaining_seconds);
+    const countdown = $("#topCountdown");
+    if (countdown) {
+      if (remaining !== null && remaining >= 0) {
+        const total = Math.max(0, Math.round(remaining));
+        const h = Math.floor(total / 3600);
+        const m = Math.floor((total % 3600) / 60);
+        const sec = total % 60;
+        countdown.textContent = h > 0 ? (h + ":" + pad2(m) + ":" + pad2(sec)) : (pad2(m) + ":" + pad2(sec));
+        countdown.title = "当前周期剩余 " + total + " 秒";
+      } else {
+        countdown.textContent = "--:--";
+        countdown.title = "等待时间轴剩余时间";
+      }
+    }
+  }
+
+  function coreNum(...vals) {
+    for (const v of vals) {
+      const n = Number(v);
+      if (Number.isFinite(n)) return n;
+    }
+    return null;
+  }
+  function coreSignedUsdt(v, digits) {
+    if (v === null || v === undefined || !Number.isFinite(Number(v))) return "--";
+    const n = Number(v);
+    return (n >= 0 ? "+" : "") + n.toFixed(digits === undefined ? 4 : digits) + " USDT";
+  }
+  function corePnlClass(v) {
+    if (v === null || v === undefined || !Number.isFinite(Number(v))) return "muted";
+    return Number(v) >= 0 ? "green" : "red";
+  }
+  function coreNormPosition(pos) {
+    if (!pos || typeof pos !== "object") return null;
+    const p = Object.assign({}, pos);
+    const qty = coreNum(p.remaining_qty, p.qty, p.size, p.shares, p.position_qty, p.matched_qty);
+    const yes = Number(p.yes_shares) || 0;
+    const no = Number(p.no_shares) || 0;
+    p._qty = (qty !== null && qty > 0) ? qty : ((yes + no) > 0 ? (yes + no) : qty);
+    p._avg = coreNum(p.avg_price, p.entry_price, p.avg_entry_price, p.price);
+    let cost = coreNum(p.cost_usdt, p.total_cost, p.invested_usdt, p.amount_usdt, p.cost);
+    if ((cost === null || cost <= 0) && p._qty !== null && p._avg !== null && p._qty > 0 && p._avg > 0) {
+      cost = p._qty * p._avg;
+    }
+    p._cost = cost;
+    return p;
+  }
+  function corePhase(pos) {
+    return String((pos && (pos.lifecycle_state || pos.state || pos.phase || pos.status)) || "FLAT").toUpperCase();
+  }
+  function coreIsTerminal(pos) {
+    return ["SETTLED", "MANUAL_CLOSED", "CLOSED"].includes(corePhase(pos));
+  }
+  function coreIsUnresolved(pos) {
+    const closeReason = String((pos && pos.close_reason) || "").toUpperCase();
+    return Boolean(pos && pos.needs_reconciliation) || (corePhase(pos) === "PENDING_SETTLEMENT" && closeReason === "EXPIRED_UNRESOLVED");
+  }
+  function coreIsOpenLike(pos) {
+    const phase = corePhase(pos);
+    const state = String((pos && pos.state) || "").toUpperCase();
+    return ["OPEN", "TP1_DONE", "PENDING_SETTLEMENT"].includes(phase)
+      || ["OPEN", "TP1_DONE", "PENDING_SETTLEMENT"].includes(state);
+  }
+  function coreEndTs(pos) {
+    return coreNum(pos && (pos.market_end_ts || pos.end_ts)) || 0;
+  }
+  function coreCurrentInvested(pos) {
+    if (!pos) return null;
+    if (Number.isFinite(Number(pos._cost)) && Number(pos._cost) > 0) return Number(pos._cost);
+    const qty = Number(pos._qty);
+    const avg = Number(pos._avg);
+    if (Number.isFinite(qty) && Number.isFinite(avg) && qty > 0 && avg > 0) return qty * avg;
+    return Number.isFinite(Number(pos._cost)) ? Number(pos._cost) : null;
+  }
+  function coreDirectionHtml(pos) {
+    const outcome = String((pos && (pos.outcome || (pos.settlement && pos.settlement.outcome))) || "").trim().toUpperCase();
+    if (outcome === "YES") return '<span class="pill green">买涨 YES</span>';
+    if (outcome === "NO") return '<span class="pill red">买跌 NO</span>';
+    return '<span class="muted">--</span>';
+  }
+  function coreFinalCyclePnl(pos) {
+    if (!pos) return { text: "--", cls: "muted", value: null };
+    const phase = corePhase(pos);
+    const settled = ["SETTLED", "MANUAL_CLOSED", "CLOSED"].includes(phase);
+    if (!settled) {
+      return {
+        text: phase === "PENDING_SETTLEMENT" ? "持仓中（待结算）" : "持仓中",
+        cls: "muted",
+        value: null,
+      };
+    }
+    let raw = pos.net_pnl;
+    if ((raw === null || raw === undefined || raw === "") && pos.settlement && typeof pos.settlement === "object") {
+      raw = pos.settlement.net_pnl;
+    }
+    const value = Number(raw);
+    if (!Number.isFinite(value)) return { text: "--", cls: "muted", value: null };
+    return { text: (value >= 0 ? "+" : "") + value.toFixed(4) + " USDT", cls: value >= 0 ? "green" : "red", value };
+  }
+  function coreActivePosition(s) {
+    s = s || {};
+    const raw = [];
+    const push = (p) => { if (p && typeof p === "object" && !raw.includes(p)) raw.push(p); };
+    if (Array.isArray(s.positions)) s.positions.forEach(push);
+    push(s.active_position);
+    push(s.current_position);
+    push(s.position);
+    const all = raw.map(coreNormPosition);
+    const candidates = all
+      .filter((p) => coreIsOpenLike(p) && !coreIsTerminal(p) && !coreIsUnresolved(p))
+      .sort((a, b) => {
+        const ac = a.is_current ? 1 : 0;
+        const bc = b.is_current ? 1 : 0;
+        if (ac !== bc) return bc - ac;
+        return coreEndTs(b) - coreEndTs(a);
+      });
+    if (candidates.length) return candidates[0];
+    const explicitRaw = s.active_position || s.current_position || null;
+    const explicit = explicitRaw ? coreNormPosition(explicitRaw) : null;
+    if (explicit && !coreIsTerminal(explicit)) return explicit;
+    const singularRaw = s.position || null;
+    const singular = singularRaw ? coreNormPosition(singularRaw) : null;
+    if (singular && !coreIsTerminal(singular)) return singular;
+    return null;
+  }
+
+  function renderCoreCards(s) {
+    s = s || {};
+    const active = coreActivePosition(s);
+    const invested = active ? coreCurrentInvested(active) : 0;
+    const investedEl = $("#coreInvested");
+    if (investedEl) {
+      // 硬约束：无活跃仓位时严格 0.0000 USDT；只有活跃仓位但成本缺失时才显示 --。
+      investedEl.textContent = !active
+        ? "0.0000 USDT"
+        : (invested === null || !Number.isFinite(invested) ? "--" : Number(invested).toFixed(4) + " USDT");
+    }
+    const entry = active ? coreNum(active._avg, active.avg_price, active.entry_price) : null;
+    const entryEl = $("#coreEntryPrice");
+    if (entryEl) entryEl.textContent = (entry !== null && entry > 0) ? fmtPx(entry) : "--";
+    const entrySub = $("#coreEntryPriceSub");
+    if (entrySub) {
+      entrySub.textContent = active
+        ? ("持仓均价；qty=" + (active._qty === null ? "--" : Number(active._qty).toFixed(2)))
+        : "无活跃仓位；不含已结算历史";
+    }
+    const directionEl = $("#coreDirection");
+    if (directionEl) directionEl.innerHTML = active ? coreDirectionHtml(active) : '<span class="muted">--</span>';
+    const finalPnl = coreFinalCyclePnl(active);
+    const finalEl = $("#coreFinalPnl");
+    if (finalEl) {
+      finalEl.textContent = finalPnl.text;
+      finalEl.className = "v mono " + (finalPnl.cls || "muted");
+    }
+
+    const liveToday = coreNum(s.live_today_realized_pnl);
+    const simToday = coreNum(s.sim_today_realized_pnl);
+    const liveTotal = coreNum(s.live_total_realized_pnl);
+    const simTotal = coreNum(s.sim_total_realized_pnl);
+    const setLedger = (id, value) => {
+      const el = $(id);
+      if (!el) return;
+      el.textContent = coreSignedUsdt(value);
+      el.className = "v " + corePnlClass(value);
+    };
+    setLedger("#coreLiveToday", liveToday);
+    setLedger("#coreLiveTotal", liveTotal);
+    setLedger("#coreSimToday", simToday);
+    setLedger("#coreSimTotal", simTotal);
+    const todayEl = $("#coreTodayPnl");
+    if (todayEl) {
+      todayEl.innerHTML =
+        '<span class="' + corePnlClass(liveToday) + '">LIVE ' + coreSignedUsdt(liveToday) + '</span>'
+        + ' / <span class="' + corePnlClass(simToday) + '">SIM ' + coreSignedUsdt(simToday) + '</span>';
+    }
+    const updatedEl = $("#coreUpdated");
+    if (updatedEl) {
+      const t = formatBjtTimeOnly(s.server_time_iso || s.server_time);
+      updatedEl.textContent = "后端账本字段 · " + (t || "--:--:--") + " BJT";
+      updatedEl.title = "今日/累计仅读取 live/sim_today/total_realized_pnl，不以前端结算表求和覆盖";
+    }
+
+    const hp = (s.history_pnl && typeof s.history_pnl === "object") ? s.history_pnl : {};
+    const baselineEl = $("#historyBaselineValue");
+    if (baselineEl) {
+      const h = coreNum(hp.history_pnl);
+      baselineEl.textContent = h === null ? "--" : coreSignedUsdt(h);
+      const cumulative = coreNum(hp.cumulative_realized_pnl);
+      const baseline = coreNum(hp.history_pnl_baseline);
+      baselineEl.title = "原始累计=" + (cumulative === null ? "--" : cumulative.toFixed(6))
+        + "；重置基线=" + (baseline === null ? "--" : baseline.toFixed(6));
+    }
+    const resetAtEl = $("#historyResetAt");
+    if (resetAtEl) {
+      resetAtEl.textContent = hp.reset_at ? formatBjtDateTime(hp.reset_at, "未重置") : "未重置";
+    }
+  }
+
+  function initTabs() {
+    const buttons = $$("[data-tab-target]");
+    buttons.forEach((btn) => {
+      if (btn.dataset.bound === "1") return;
+      btn.dataset.bound = "1";
+      btn.addEventListener("click", () => {
+        const name = String(btn.dataset.tabTarget || "");
+        $$("[data-tab-target]").forEach((b) => {
+          const on = b === btn;
+          b.classList.toggle("active", on);
+          b.setAttribute("aria-selected", on ? "true" : "false");
+        });
+        $$("[data-tab-pane]").forEach((pane) => {
+          pane.classList.toggle("hidden", pane.dataset.tabPane !== name);
+        });
+        try {
+          if (name === "orders" && status) safeRender("orders.tab", () => renderOrders(status));
+          else if (name === "settlement" && status) safeRender("settlement.tab", () => renderSettlementPositions(status));
+          else if (name === "active" && status) safeRender("positions.tab", () => renderPositions(status));
+        } catch (e) {
+          warnDomOnce("tabs." + name, "[predict] tab render failed: " + (e && e.message ? e.message : e));
+        }
+      });
+    });
+  }
+
   function renderAll(s) {
     status = s;
     safeRender('top', () => renderTopStatus(s));
+    safeRender('kpiStrip', () => renderKpiStrip(s));
     safeRender('market', () => renderMarket(s));
     safeRender('positions', () => renderPositions(s));
+    safeRender('coreCards', () => renderCoreCards(s));
+    safeRender('settlementPositions', () => renderSettlementPositions(s));
     safeRender('kline', () => renderKline(s));
     safeRender('daily', () => renderDaily(s));
     safeRender('orders', () => renderOrders(s));
@@ -2715,19 +4104,34 @@
     return n;
   }
 
+  function manualExecType() {
+    const v = String(($("#manualOrderType") || {}).value || "LIMIT_MAKER").toUpperCase();
+    return v === "MARKET_BUY" ? "MARKET_BUY" : "LIMIT_MAKER";
+  }
+
   function syncManualExecUi() {
-    const allowTaker = Boolean($("#manualAllowTaker") && $("#manualAllowTaker").checked);
+    const marketBuy = manualExecType() === "MARKET_BUY";
+    const allowTakerEl = $("#manualAllowTaker");
+    if (allowTakerEl) {
+      if (marketBuy) allowTakerEl.checked = true;
+      allowTakerEl.disabled = marketBuy;
+    }
+    const allowTaker = marketBuy || Boolean(allowTakerEl && allowTakerEl.checked);
     const warn = $("#manualTakerWarn");
     const hint = $("#manualExecModeHint");
     if (warn) warn.style.display = allowTaker ? "block" : "none";
     if (hint) {
-      hint.textContent = allowTaker ? "吃单模式（Post-Only 已关闭）" : "Post-Only（默认）";
+      hint.textContent = marketBuy ? "市价买入（卖一吃单，非 Post-Only）" : (allowTaker ? "吃单模式（Post-Only 已关闭）" : "限价 Maker（Post-Only）");
       hint.className = "tag " + (allowTaker ? "amber" : "green");
     }
     const priceLabel = document.querySelector('label[for="manualPrice"]');
-    if (priceLabel) priceLabel.textContent = allowTaker ? "限价（可选，吃单上限受滑点约束）" : "限价（可选，默认 Post-Only）";
+    const priceInput = $("#manualPrice");
+    const offsetInput = $("#manualOffsetTicks");
+    if (priceLabel) priceLabel.textContent = marketBuy ? "限价（市价买入自动按卖一 + 滑点上限）" : (allowTaker ? "限价（可选，吃单上限受滑点约束）" : "限价（可选，默认 Post-Only）");
+    if (priceInput) { priceInput.disabled = marketBuy; if (marketBuy) priceInput.value = ""; }
+    if (offsetInput) { offsetInput.disabled = marketBuy; if (marketBuy) offsetInput.value = "0"; }
     const buyBtn = $("#manualBuyBtn");
-    if (buyBtn) buyBtn.textContent = allowTaker ? "手工买入（吃单 / Taker）" : "手工买入（Maker 限价）";
+    if (buyBtn) buyBtn.textContent = marketBuy ? "市价买入（按卖一吃单）" : (allowTaker ? "手工买入（吃单 / Taker）" : "手工买入（Maker 限价）");
   }
 
   function manualBuy() {
@@ -2739,9 +4143,11 @@
     if (now - manualState.buyLast < MANUAL_DEBOUNCE_MS) { setManualError(errEl, "点击过快：已防抖（800ms）忽略重复请求"); return; }
     let payload;
     try {
-      const allowTaker = Boolean($("#manualAllowTaker") && $("#manualAllowTaker").checked);
+      const orderType = manualExecType();
+      const marketBuy = orderType === "MARKET_BUY";
+      const allowTaker = marketBuy || Boolean($("#manualAllowTaker") && $("#manualAllowTaker").checked);
       const postOnly = !allowTaker;
-      const offsetRaw = optionalNumber("#manualOffsetTicks");
+      const offsetRaw = marketBuy ? 0 : optionalNumber("#manualOffsetTicks");
       const slipRaw = optionalNumber("#manualMaxSlippageTicks");
       const offsetTicks = offsetRaw === undefined ? 0 : Math.max(-5, Math.min(5, Math.trunc(offsetRaw)));
       const maxSlippageTicks = slipRaw === undefined ? 2 : Math.max(0, Math.min(20, Math.trunc(slipRaw)));
@@ -2749,12 +4155,13 @@
         client_request_id: genRequestId("manual-buy"),
         market_id: (status && status.market && status.market.market_id) || undefined,
         outcome: String(($("#manualOutcome") || {}).value || "YES").toUpperCase(),
+        order_type: orderType,
         post_only: postOnly,
         allow_taker: allowTaker,
         price_offset_ticks: offsetTicks,
         max_slippage_ticks: maxSlippageTicks,
       };
-      const price = optionalNumber("#manualPrice");
+      const price = marketBuy ? undefined : optionalNumber("#manualPrice");
       const qty = optionalNumber("#manualQty");
       const amount = optionalNumber("#manualAmount");
       if (price !== undefined) payload.price = price;
@@ -2780,7 +4187,8 @@
         throw new Error(detail);
       }
       const fill = body.fill;
-      const modeText = body.allow_taker ? "吃单(Taker)" : "Post-Only";
+      const modeText = (body.order_type === "MARKET_BUY" || (payload.order_type === "MARKET_BUY" && !body.order_type))
+        ? "市价买入(吃单)" : (body.allow_taker ? "吃单(Taker)" : "限价 Maker(Post-Only)");
       setManualError(errEl, "✓ 已受理 " + payload.outcome + " @" + fmt(body.final_price ?? body.price, 3) + " × " + fmt(body.qty, 2) + " 份 [" + modeText + ", offset=" + fmt(body.price_offset_ticks ?? 0, 0) + "]" + (fill ? "（已成交）" : "（挂单等待成交）") + (body.idempotent ? " · 幂等重放" : ""), true);
       toast("手工买入已提交", false);
       refreshStatus();
@@ -2912,7 +4320,7 @@
   }
 
   function bindSettlementKeyCopy() {
-    $$(".copy-key-btn, .settlement-key-cell[data-copy]", $("#settlementTableWrap")).forEach((el) => {
+    $$(".copy-key-btn, .settlement-key-cell[data-copy]").forEach((el) => {
       if (el.dataset.boundCopy === "1") return;
       el.dataset.boundCopy = "1";
       el.addEventListener("click", async (ev) => {
@@ -2965,6 +4373,7 @@
         });
       });
     }
+    initTabs();
     const refreshBtn = $("#refreshBtn");
     if (refreshBtn) refreshBtn.addEventListener("click", () => refreshStatus());
     const themeBtn = $("#themeToggleBtn");
@@ -2981,13 +4390,11 @@
       form.addEventListener("input", (e) => {
         markGroupDirty(groupFromTarget(e.target) || "entry_filter");
         applyExitPolicyUI();
-        applySignalModeUI();
         applyMoneyModeUI();
       });
       form.addEventListener("change", (e) => {
         markGroupDirty(groupFromTarget(e.target) || "entry_filter");
         applyExitPolicyUI();
-        applySignalModeUI();
         applyMoneyModeUI();
         if (e.target && e.target.dataset && e.target.dataset.key === "exit_mode") syncSeg("exit_mode");
       });
@@ -3014,20 +4421,39 @@
     if (mb) mb.addEventListener("click", manualBuy);
     const mc = $("#manualCloseBtn");
     if (mc) mc.addEventListener("click", manualClose);
+    const orderTypeEl = $("#manualOrderType");
+    if (orderTypeEl) orderTypeEl.addEventListener("change", syncManualExecUi);
     const allowTaker = $("#manualAllowTaker");
     if (allowTaker) allowTaker.addEventListener("change", syncManualExecUi);
     syncManualExecUi();
     const cancelAllBtn = $("#cancelAllBtn");
     if (cancelAllBtn) cancelAllBtn.addEventListener("click", cancelAllOrders);
+    const tradeStatusFilter = $("#tradeStatusFilter");
+    if (tradeStatusFilter) tradeStatusFilter.addEventListener("change", () => {
+      if (status) safeRender("orders", () => renderOrders(status));
+    });
     const modeBtn = $("#modeToggleBtn");
     if (modeBtn) modeBtn.addEventListener("click", switchTradingMode);
+    $$("[data-source-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const group = btn.dataset.sourceGroup;
+        const tab = btn.dataset.sourceTab;
+        if (!group || !tab || !(group in sourceTabState)) return;
+        sourceTabState[group] = tab;
+        $$(`[data-source-group="${group}"][data-source-tab]`).forEach((b) => b.classList.toggle("active", b === btn));
+        if (status) {
+          if (group === "orders") safeRender("orders", () => renderOrders(status));
+          else if (group === "pnl") safeRender("pnlLog", () => renderPnlLog(status));
+          else if (group === "settlement") safeRender("settlementPositions", () => renderSettlementPositions(status));
+        }
+      });
+    });
   }
 
   // 暴露给调试/自检（不依赖外部库）
   window.readForm = readForm;
   window.fillForm = fillForm;
   window.applyExitPolicyUI = applyExitPolicyUI;
-  window.applySignalModeUI = applySignalModeUI;
   window.formatBeijingDate = formatBjtDate;
   window.formatBeijingTime = formatBjtTime;
   window.formatBeijingDateTime = formatBjtDateTime;
@@ -3038,7 +4464,6 @@
     fillForm: fillForm,
     refreshStatus: refreshStatus,
     applyExitPolicyUI: applyExitPolicyUI,
-    applySignalModeUI: applySignalModeUI,
     formatBeijingDate: formatBjtDate,
     formatBeijingTime: formatBjtTime,
     formatBeijingDateTime: formatBjtDateTime,
@@ -3052,7 +4477,6 @@
     renderToggleButton(false);
     syncSeg("exit_mode");
     applyExitPolicyUI();
-    applySignalModeUI();
     applyMoneyModeUI();
     refreshStatus();
   });
@@ -3078,10 +4502,6 @@
       rtCount: document.querySelector("#streakRealtimeCount"),
       rtLast: document.querySelector("#streakRealtimeLast"),
       rtNext: document.querySelector("#streakRealtimeNext"),
-      conflict: document.querySelector("#traditionalConflictNote"),
-      area: document.querySelector("#traditionalFilterArea"),
-      btnA: document.querySelector("#modeBtnStreak"),
-      btnB: document.querySelector("#modeBtnTraditional"),
     };
   }
 
@@ -3123,23 +4543,26 @@
     if (e.cap) e.cap.value = (cfg.max_entry_price_cap === null || cfg.max_entry_price_cap === undefined || cfg.max_entry_price_cap === "") ? "" : String(cfg.max_entry_price_cap);
     if (e.dbl) e.dbl.checked = cfg.double_take_profit !== false;
     if (e.settle) e.settle.checked = cfg.settlement_fallback !== false;
+    const compatToggle = document.getElementById("streak_enabled");
+    if (compatToggle) compatToggle.checked = !!cfg.enabled;
     streakCfgLocal = { ...streakCfgLocal, ...cfg };
   }
 
+  let streakEffectiveEnabled = null;
+
   function syncStrategyModeUI() {
     const e = streakEls();
-    const enabled = !!(e.enabled && e.enabled.checked);
-    if (e.btnA) e.btnA.classList.toggle("active", enabled);
-    if (e.btnB) e.btnB.classList.toggle("active", !enabled);
+    const checked = !!(e.enabled && e.enabled.checked);
+    const effective = streakEffectiveEnabled === null ? checked : (Boolean(streakEffectiveEnabled) && checked);
     if (e.badge) {
-      e.badge.textContent = enabled ? "当前生效：连向反转策略" : "当前生效：传统条件过滤";
-      e.badge.className = "badge " + (enabled ? "ok" : "");
+      e.badge.textContent = effective ? "当前生效：连向反转策略" : "当前未启用：连向反转策略";
+      e.badge.className = "badge " + (effective ? "ok" : "muted");
     }
-    if (e.desc) e.desc.textContent = enabled
-      ? "自动交易开仓方向与入场价由连向反转策略接管（按上一期结算连向）"
-      : "按下方 K 线 / 形态 / 布林条件决定买涨或买跌";
-    if (e.conflict) e.conflict.style.display = enabled ? "block" : "none";
-    if (e.area) e.area.classList.toggle("dimmed", enabled);
+    if (e.desc) {
+      e.desc.textContent = effective
+        ? "自动交易买涨/买跌方向与入场价已由连向反转策略接管（按已收盘 K 线连向）"
+        : "未启用连向反转策略：自动交易按基础入场规则运行；勾选并保存后才接管买涨/买跌";
+    }
   }
 
   function outcomeZh(v) {
@@ -3161,6 +4584,9 @@
     const k = (status && status.kline) ? status.kline : null;
     if (ss) {
       const cfg = ss.config || {};
+      streakEffectiveEnabled = (typeof ss.effective_enabled === "boolean")
+        ? ss.effective_enabled
+        : !!cfg.enabled;
       const saveState = e.saveState ? e.saveState.textContent : "";
       if (saveState !== "未保存" && saveState !== "保存中…" && saveState !== "保存失败") {
         fillStreakForm(cfg);
@@ -3258,46 +4684,10 @@
       el.addEventListener("change", () => setStreakSaveState("dirty", "未保存"));
       el.addEventListener("input", () => setStreakSaveState("dirty", "未保存"));
     });
-    if (e.btnA) e.btnA.addEventListener("click", () => { if (e.enabled) e.enabled.checked = true; syncStrategyModeUI(); setStreakSaveState("dirty", "未保存"); });
-    if (e.btnB) e.btnB.addEventListener("click", () => { if (e.enabled) e.enabled.checked = false; syncStrategyModeUI(); setStreakSaveState("dirty", "未保存"); });
     if (e.saveBtn) e.saveBtn.addEventListener("click", saveStreakStrategy);
   }
 
-  // 传统条件过滤联动：布林开关/模式/参数 + 连阳连阴
-  function syncTraditionalFilterUI() {
-    const bollEnabled = document.getElementById("boll_enabled");
-    const bollMode = document.getElementById("boll_mode");
-    const bollPeriod = document.getElementById("boll_period");
-    const bollStd = document.getElementById("boll_std");
-    if (bollEnabled && bollMode) {
-      // No reverse lock: boll_enabled and boll_mode are independent; only disable params when boll is not enabled.
-      if (bollPeriod) bollPeriod.disabled = !bollEnabled.checked;
-      if (bollStd) bollStd.disabled = !bollEnabled.checked;
-      if (bollMode) bollMode.disabled = false;
-    }
-    const se = document.getElementById("streak_enabled");
-    const sl = document.getElementById("streak_len");
-    if (se && sl) sl.disabled = !se.checked;
-  }
-
-  function bindTraditionalFilterUI() {
-    const bollEnabled = document.getElementById("boll_enabled");
-    const bollMode = document.getElementById("boll_mode");
-    if (bollEnabled) bollEnabled.addEventListener("change", () => {
-      // No reverse lock: do not force boll_mode when toggling boll_enabled.
-      syncTraditionalFilterUI();
-    });
-    if (bollMode) bollMode.addEventListener("change", () => {
-      // No reverse lock: do not auto-check/uncheck boll_enabled when mode changes.
-      syncTraditionalFilterUI();
-    });
-    const se = document.getElementById("streak_enabled");
-    if (se) se.addEventListener("change", syncTraditionalFilterUI);
-    syncTraditionalFilterUI();
-  }
-
-
-  window.addEventListener('DOMContentLoaded',()=>{try{bindStreakStrategyUI();bindTraditionalFilterUI();loadStreakStrategy();}catch(e){console.error(e);}});
+  window.addEventListener('DOMContentLoaded',()=>{try{bindStreakStrategyUI();loadStreakStrategy();}catch(e){console.error(e);}});
 
   function forceFullExitModeUI() {
     const modeInput = document.getElementById('exit_mode');

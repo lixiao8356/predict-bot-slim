@@ -100,6 +100,8 @@ class Settings:
     poll_interval: float
     discovery_interval: float
     http_max_pages: int
+    auto_order_type: str = "DISCOUNT_LIMIT"
+    backup_dir: str = "/opt/predict-bot/backups"
 
     @classmethod
     def from_env(cls, env_file: str | os.PathLike[str] = ".env") -> "Settings":
@@ -132,6 +134,8 @@ class Settings:
             poll_interval=max(0.2, _env_float("POLL_INTERVAL", 1.0)),
             discovery_interval=max(1.0, _env_float("DISCOVERY_INTERVAL", 5.0)),
             http_max_pages=max(1, _env_int("HTTP_MAX_PAGES", 8)),
+            auto_order_type=(os.getenv("AUTO_ORDER_TYPE") or "DISCOUNT_LIMIT").strip().upper(),
+            backup_dir=(os.getenv("PREDICT_BACKUP_DIR") or "/opt/predict-bot/backups").strip(),
         )
 
     def has_usable_api_key(self) -> bool:
@@ -161,6 +165,7 @@ class Settings:
             "auto_start": self.auto_start,
             "poll_interval": self.poll_interval,
             "discovery_interval": self.discovery_interval,
+            "auto_order_type": self.auto_order_type,
         }
 
 
@@ -170,6 +175,7 @@ EntrySignalMode = Literal["PRICE_ONLY", "HYBRID_AND", "PATTERN_ONLY"]
 BollMode = Literal["OFF", "MID_FILTER"]
 MoneyManagementMode = Literal["FLAT", "STAIR"]
 StairWinPolicy = Literal["RESET_ON_WIN", "STEP_DOWN_ON_WIN"]
+SimFallbackMode = Literal["disabled", "mid_price", "loss"]
 DojiPolicy = Literal["SKIP", "CARRY"]
 
 
@@ -217,11 +223,25 @@ class StrategyConfig(BaseModel):
 
     # 结算模式宽限
     settlement_grace_seconds: float = Field(default=30.0, ge=0.0, le=3600.0, description="到期后等待结算结果的宽限秒数")
+    sim_fallback_mode: SimFallbackMode = Field(default="disabled", description="SIM/DRY_RUN 无官方结果超期兜底模式：disabled(默认，不兜底入账) / mid_price(按中价推导) / loss(显式按全损兜底)")
+    sim_fallback_after_grace_sec: float = Field(default=180.0, ge=0.0, le=86400.0, description="SIM/DRY_RUN 无官方结果兜底：到期宽限后多少秒触发（0 表示不启用短兜底阈值）")
+    sim_fallback_unseen_sec: float = Field(default=30.0, ge=0.0, le=86400.0, description="SIM/DRY_RUN 无官方结果兜底：连续未见官方结果多少秒后触发")
+
+    # 自动交易执行方式
+    auto_order_type: Literal["DISCOUNT_LIMIT", "MARKET"] = Field(
+        default="DISCOUNT_LIMIT",
+        description="DISCOUNT_LIMIT：折价限价入场（保留 tick 与价格上限）；MARKET：市价买入（按卖一吃单，跳过 Post-Only，保留单笔上限/余额/冷却/熔断）",
+    )
 
     @field_validator("timeframe", mode="before")
     @classmethod
     def _strip_timeframe(cls, value: Any) -> Any:
         return value.strip() if isinstance(value, str) else value
+
+    @field_validator("sim_fallback_mode", mode="before")
+    @classmethod
+    def _norm_sim_fallback_mode(cls, value: Any) -> Any:
+        return value.strip().lower() if isinstance(value, str) else value
 
     @field_validator("stair_ladder")
     @classmethod
@@ -319,6 +339,9 @@ _ENV_STRATEGY_MAP: dict[str, tuple[str, Any]] = {
     "stair_win_policy": ("STRATEGY_STAIR_WIN_POLICY", _cast_upper),
     "max_order_usdt": ("STRATEGY_MAX_ORDER_USDT", float),
     "settlement_grace_seconds": ("STRATEGY_SETTLEMENT_GRACE_SECONDS", float),
+    "sim_fallback_mode": ("STRATEGY_SIM_FALLBACK_MODE", lambda v: str(v).strip().lower()),
+    "sim_fallback_after_grace_sec": ("STRATEGY_SIM_FALLBACK_AFTER_GRACE_SEC", float),
+    "sim_fallback_unseen_sec": ("STRATEGY_SIM_FALLBACK_UNSEEN_SEC", float),
 }
 
 

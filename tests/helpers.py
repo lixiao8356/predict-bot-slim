@@ -51,6 +51,7 @@ def make_settings(base_dir: Path | str, **overrides: Any) -> Settings:
         log_level="WARNING",
         db_path=str(base / "predict_bot.db"),
         runtime_config_path=str(base / "runtime_config.json"),
+        backup_dir=str(base / "backups"),
         env_file=str(base / ".env"),
         request_timeout=1.0,
         max_retries=2,

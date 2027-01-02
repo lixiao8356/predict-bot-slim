@@ -269,6 +269,59 @@ async def test_entry_price_limit_and_depth_checks(tmp_path, clock):
     assert orders2[0].qty == 16.12  # floor(5 / 0.31, 0.01)
 
 
+async def test_market_entry_skips_max_entry_price_but_keeps_order_cap(tmp_path, clock):
+    market = make_market("M-MKT", start_ts=BASE, end_ts=BASE + 300.0)
+    # YES ask=0.40 > max_entry_price=0.32; NO ask=0.66. MARKET 模式应跳过价格上限但保留预算/单笔上限。
+    book = make_book(market, bid=0.34, ask=0.40, ask_size=150.0, ts=BASE)
+    core, stub, engine = await _mk(
+        tmp_path,
+        clock,
+        market=market,
+        book=book,
+        config={
+            "auto_order_type": "MARKET",
+            "max_entry_price": 0.32,
+            "order_usdt": 5.0,
+            "max_order_usdt": 2.5,
+        },
+    )
+    await engine.step(BASE + 10.0)
+    orders = core.store.list_orders()
+    assert len(orders) == 1
+    order = orders[0]
+    # 以卖一 0.40 作为价格/份数基准：qty=floor(2.5/0.40, 0.01)=6.25，不按折价 0.39 或上限 0.32 计算
+    assert order.outcome == "YES" and order.side == "BUY" and order.purpose == "ENTRY"
+    assert order.price == 0.40 and order.qty == pytest.approx(6.25)
+    assert order.notional_usdt == pytest.approx(2.5)
+    assert order.is_post_only is False
+    assert order.raw["is_post_only"] is False
+    # 影子盘主动买入立即成交，持仓成本与预算一致
+    pos = core.store.get_position(market.market_id)
+    assert pos.state == "OPEN" and pos.outcome == "YES"
+    assert pos.entry_price == 0.40 and pos.total_qty == pytest.approx(6.25)
+    assert "市价" in engine.last_reason
+    assert any("市价入场" in log["message"] and "MARKET 不设折价上限" in log["message"] for log in engine.logs)
+    assert any("isPostOnly=False" in log["message"] for log in engine.logs)
+
+
+async def test_market_entry_still_blocked_by_reject_cooldown(tmp_path, clock):
+    market = make_market("M-MKT-CD", start_ts=BASE, end_ts=BASE + 300.0)
+    book = make_book(market, bid=0.34, ask=0.40, ask_size=150.0, ts=BASE)
+    core, stub, engine = await _mk(
+        tmp_path,
+        clock,
+        market=market,
+        book=book,
+        config={"auto_order_type": "MARKET", "max_entry_price": 0.32},
+    )
+    engine._ensure_reject_maps()
+    engine._reject_cooldowns[engine._reject_key(market.market_id, "YES", "auto_entry_precheck")] = BASE + 100.0
+    await engine.step(BASE + 10.0)
+    assert core.store.list_orders() == []
+    assert core.store.get_position(market.market_id).state == "FLAT"
+    assert "拒单冷却" in engine.last_reason
+
+
 async def test_tp1_then_tp2_one_action_per_tick_even_if_bid_jumps_to_tp2(tmp_path, clock):
     market = make_market("M-TP", start_ts=BASE, end_ts=BASE + 300.0)
     book = make_book(market, bid=0.26, ask=0.30, ts=BASE)

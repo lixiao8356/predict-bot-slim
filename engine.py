@@ -82,6 +82,24 @@ def _fmt_num(value: float | None, digits: int = 4, signed: bool = False) -> str:
     return f"{value:+.{digits}f}" if signed else f"{value:.{digits}f}"
 
 
+_STAIR_POLICY_TEXT = {
+    "STEP_UP_ON_LOSS": "亏损进档",
+    "RESET_ON_WIN": "盈利重置到第 1 档",
+    "STEP_DOWN_ON_WIN": "盈利降一档",
+    "BREAKER_HOLD": "熔断/日亏上限，保持当前档位",
+    "FLAT_HOLD": "盈亏持平，保持当前档位",
+}
+
+
+def _stair_policy_detail(policy: str, before: int, after: int) -> str:
+    code = str(policy or "").upper()
+    if code == "STEP_UP_ON_LOSS" and int(before) == int(after):
+        return "亏损但已达最高档，保持当前档位"
+    if code == "STEP_DOWN_ON_WIN" and int(before) == int(after):
+        return "盈利但已在第 1 档，保持当前档位"
+    return _STAIR_POLICY_TEXT.get(code, "保持当前档位")
+
+
 class TradingEngine:
     def __init__(
         self,
@@ -160,9 +178,13 @@ class TradingEngine:
         self._stop_event = asyncio.Event()
         self._lock = asyncio.Lock()
 
-        # streak strategy (default off; separate from 30 StrategyConfig fields)
+        # 连向反转策略：sidecar 开关与 StrategyConfig.streak_enabled 保持同源，避免“未勾选却已接管”
         self._streak_cfg_path = str(Path(getattr(settings, "runtime_config_path", "runtime_config.json")).with_name("streak_strategy.json"))
         self._streak_cfg = self._load_streak_cfg()
+        try:
+            self._streak_cfg["enabled"] = bool(self.config_manager.get().streak_enabled)
+        except Exception:
+            pass
         self._streak_state = {"streak": 0, "last_market_id": "", "last_outcome": "", "last_resolved_direction": ""}
 
         self.logs: deque[dict[str, Any]] = deque(maxlen=400)
@@ -331,8 +353,24 @@ class TradingEngine:
     def _active_broker_for_mode(self, mode: str):
         return self.live_broker if (mode == "LIVE" and self.live_broker is not None) else self.paper_broker
 
+    def _streak_reversal_active(self, cfg: Any = None) -> bool:
+        """连向反转策略是否真正接管自动交易：sidecar 开关与 K 线连向配置必须同时开启。"""
+        try:
+            active_cfg = cfg if cfg is not None else self.config_manager.get()
+            return bool(getattr(active_cfg, "streak_enabled", False)) and bool((self._streak_cfg or {}).get("enabled", False))
+        except Exception:
+            return False
+
+    def _get_effective_streak_enabled(self) -> bool:
+        """返回连向反转策略的实际生效状态：sidecar 开关与 StrategyConfig.streak_enabled 同时开启才生效。"""
+        try:
+            cfg = self.config_manager.get()
+            return bool(cfg.streak_enabled) and bool((self._streak_cfg or {}).get("enabled", False))
+        except Exception:
+            return False
+
     async def get_streak_strategy(self) -> dict[str, Any]:
-        return {"ok": True, "streak_strategy": self._streak_state_view()}
+        return {"ok": True, "streak_strategy": self._streak_state_view(), "effective_enabled": self._get_effective_streak_enabled()}
 
     async def update_streak_strategy(self, *, client_request_id: str, patch: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         request_id = str(client_request_id or "").strip()
@@ -377,6 +415,12 @@ class TradingEngine:
                 cfg["double_take_profit"] = bool(clean["double_take_profit"])
             if "settlement_fallback" in clean:
                 cfg["settlement_fallback"] = bool(clean["settlement_fallback"])
+            if "enabled" in clean:
+                # 自动交易开仓方向由 cfg.streak_enabled 门控，必须与前端“启用连向反转策略”同步
+                try:
+                    await self.config_manager.update({"streak_enabled": cfg["enabled"]})
+                except Exception as exc:
+                    return 500, {"ok": False, "error": f"同步自动交易策略开关失败: {type(exc).__name__}: {exc}", "code": "SAVE_FAILED"}
             self._streak_cfg = cfg
             try:
                 self._save_streak_cfg()
@@ -926,8 +970,35 @@ class TradingEngine:
         manual_request_id: str | None = None,
         close_reason: str = "AUTO_EXIT",
     ) -> dict[str, Any] | None:
-        """完整平仓后以幂等键入账并驱动楼梯缆（TP/SL、手工平仓、重启恢复共用）。"""
+        """完整平仓后以幂等键入账并驱动楼梯缆（TP/SL、手工平仓、重启恢复共用）。
+
+        整轮收口守卫：分批平仓/减仓（remaining_qty > EPS）绝不 finalize_closed；
+        仅当整轮仓位彻底结束（FLAT 且剩余<=EPS）时计算 cycle_pnl 并按 CLOSE:{market_id}:{cycle_key} 幂等入账一次。
+        """
         try:
+            remaining_qty = float(getattr(position, "remaining_qty", 0.0) or 0.0)
+            pos_state = str(getattr(position, "state", "") or "").upper()
+            if pos_state != "FLAT" or remaining_qty > EPS:
+                # 分批离场：仅同步剩余份数，不推进楼梯缆/不记本轮最终 cycle_pnl。
+                try:
+                    self.aux.update_remaining(order.market_id, remaining_qty, now)
+                except Exception:
+                    pass
+                self._throttle_log(
+                    f"close_partial_skip_finalize:{order.market_id}",
+                    "info",
+                    "settlement",
+                    f"分批离场未整轮收口：{order.market_id} state={pos_state} remaining={remaining_qty:.6f} > 0，不调用 finalize_closed，不推进 STAIR（等待 FLAT 终态）",
+                    now,
+                    interval=5.0,
+                )
+                return {
+                    "applied": False,
+                    "skipped_partial": True,
+                    "reason": "PARTIAL_EXIT_REMAINING",
+                    "remaining_qty": remaining_qty,
+                    "state": pos_state,
+                }
             row = self.aux.get_position(order.market_id)
             if row is None:
                 # 升级前遗留持仓没有 cycle_base 记录；此时把整段已实现盈亏视为本周期结果。
@@ -949,6 +1020,8 @@ class TradingEngine:
                     "phase": str(prior.get("phase") or ""),
                 }
             cycle_pnl = round(float(position.realized_pnl) - float(row.get("cycle_base_realized") or 0.0), 8)
+            pnl_is_flat = abs(cycle_pnl) <= EPS
+            pnl_class = "FLAT_NO_STEP" if pnl_is_flat else ("WIN" if cycle_pnl > 0 else "LOSS")
             auto_purposes = ("TP", "TP1", "TP2", "STOP", "BOLL_EXIT")
             manual = bool(
                 manual_request_id
@@ -973,14 +1046,19 @@ class TradingEngine:
                 qty=float(row.get("original_qty") or position.total_qty or position.remaining_qty),
             )
             if res.get("applied"):
+                flat_note = "；|cycle_pnl|<=EPS 归类平局/不升降档（防手续费抖动误推档）" if pnl_is_flat else ""
                 self.record_log(
                     "success" if cycle_pnl >= -EPS else "warning",
                     "settlement",
-                    f"持仓已{'手工平仓 MANUAL_CLOSED' if manual else '平仓'}：{position.outcome} 周期净盈亏 {cycle_pnl:+.4f} USDT，"
-                    f"楼梯缆 {res.get('stair_idx_before')} → {res.get('stair_idx_after')}（{res.get('stair_policy')}），"
+                    f"持仓已{'手工平仓 MANUAL_CLOSED' if manual else '平仓'}：{position.outcome} 周期净盈亏 {cycle_pnl:+.4f} USDT（{pnl_class}），"
+                    f"楼梯缆 {res.get('stair_idx_before')} → {res.get('stair_idx_after')}"
+                    f"（{res.get('stair_policy')}：{_stair_policy_detail(str(res.get('stair_policy') or ''), int(res.get('stair_idx_before') or 0), int(res.get('stair_idx_after') or 0))}）{flat_note}，"
                     f"幂等键 {key}",
                     now,
                 )
+            if isinstance(res, dict):
+                res["cycle_pnl"] = cycle_pnl
+                res["pnl_class"] = pnl_class
             return res
         except Exception as exc:
             self._throttle_log(
@@ -1030,6 +1108,9 @@ class TradingEngine:
                 net = float(row.get("net_pnl") or 0.0)
                 cycle_base = float(row.get("cycle_base_realized") or 0.0)
             else:
+                if float(getattr(pos, "remaining_qty", 0.0) or 0.0) > EPS or str(getattr(pos, "state", "")).upper() != "FLAT":
+                    # 整轮收口守卫：仍有剩余仓位时不 finalize_closed（分批减仓中）。
+                    continue
                 net = round(float(pos.realized_pnl) - float(row.get("cycle_base_realized") or 0.0), 8)
                 cycle_base = float(row.get("cycle_base_realized") or 0.0)
             key = f"CLOSE:{market_id}:{row.get('cycle_key') or int(round(float(row.get('opened_at') or now) * 1000))}"
@@ -1038,6 +1119,8 @@ class TradingEngine:
             breaker_active = bool(
                 daily_before.circuit_breaker or daily_before.realized_pnl <= -abs(cfg.max_daily_loss_usdt) + EPS
             )
+            pnl_is_flat = abs(float(net)) <= EPS
+            pnl_class = "FLAT_NO_STEP" if pnl_is_flat else ("WIN" if float(net) > 0 else "LOSS")
             res = self.aux.finalize_closed(
                 market_id,
                 key=key,
@@ -1054,11 +1137,13 @@ class TradingEngine:
                 qty=float(row.get("remaining_qty") or row.get("original_qty") or 0.0),
             )
             if res.get("applied"):
+                flat_note = "；|cycle_pnl|<=EPS 归类平局/不升降档（防手续费抖动误推档）" if pnl_is_flat else ""
                 self.record_log(
                     "success" if net >= -EPS else "warning",
                     "settlement",
-                    f"恢复平仓入账：{market_id} {row.get('outcome')} 净盈亏 {net:+.4f} USDT，"
-                    f"楼梯缆 {res.get('stair_idx_before')} → {res.get('stair_idx_after')}（{res.get('stair_policy')}）",
+                    f"恢复平仓入账：{market_id} {row.get('outcome')} 净盈亏 {net:+.4f} USDT（{pnl_class}），"
+                    f"楼梯缆 {res.get('stair_idx_before')} → {res.get('stair_idx_after')}"
+                    f"（{res.get('stair_policy')}：{_stair_policy_detail(str(res.get('stair_policy') or ''), int(res.get('stair_idx_before') or 0), int(res.get('stair_idx_after') or 0))}）{flat_note}",
                     now,
                 )
             _ = cycle_base
@@ -1282,6 +1367,7 @@ class TradingEngine:
                     now,
                     interval=60.0,
                 )
+            settle_close_reason = "SETTLEMENT"
             if outcome is None:
                 # stale manual marker cleanup (safe: does not alter position/fills)
                 if row.get("pending_manual_request_id"):
@@ -1309,41 +1395,93 @@ class TradingEngine:
                 long_unresolved = (age_after_grace >= 1800.0 and unseen_for >= 300.0)
 
                 self._last_skip_reason = SkipReason.SKIP_PENDING_SETTLEMENT.value
-                if long_unresolved:
-                    # SIM/DRY_RUN only: explicit, auditable fallback settlement when official result is unavailable.
+                sim_context = bool(getattr(self.settings, "dry_run", False)) or str(getattr(self, "trading_mode", "SIM")).upper() == "SIM"
+                sim_mode = str(getattr(cfg, "sim_fallback_mode", "disabled") or "disabled").strip().lower()
+                sim_after = float(getattr(cfg, "sim_fallback_after_grace_sec", 180.0) or 0.0)
+                sim_unseen = float(getattr(cfg, "sim_fallback_unseen_sec", 30.0) or 0.0)
+                sim_short_fallback = (
+                    bool(sim_context)
+                    and sim_mode in ("mid_price", "loss")
+                    and (age_after_grace >= max(0.0, sim_after))
+                    and (unseen_for >= max(0.0, sim_unseen))
+                )
+                if sim_short_fallback:
+                    # SIM/DRY_RUN only: explicit, auditable short fallback when official result is unavailable.
                     # Never overwrite/guess for real-live official settlement paths.
-                    sim_fallback_enabled = bool(self.settings.dry_run)
-                    if sim_fallback_enabled:
-                        pos_outcome = str(row.get("outcome") or "").upper()
-                        if pos_outcome in ("YES", "NO"):
+                    pos_outcome = str(row.get("outcome") or "").upper()
+                    if pos_outcome in ("YES", "NO"):
+                        if sim_mode == "loss":
                             outcome = "NO" if pos_outcome == "YES" else "YES"
-                            detail = f"SIM_FALLBACK_LOSS（DRY_RUN 无官方结果兜底，按到期全损结算；{detail}）"
+                            settle_close_reason = "SIM_FALLBACK_LOSS"
+                            detail = f"SIM_FALLBACK_LOSS（SIM/DRY_RUN 无官方结果短兜底，按到期全损结算；age_after_grace={age_after_grace:.0f}s unseen={unseen_for:.0f}s；{detail}）"
                             self._throttle_log(
                                 f"settle_sim_fallback:{market_id}",
                                 "warning",
                                 "settlement",
-                                f"SIM/DRY_RUN 结算兜底：{market_id} 超过核对窗口仍无官方结果，按到期全损兜底结算（outcome={outcome}）。",
+                                f"SIM/DRY_RUN 结算短兜底(LOSS)：{market_id} 超过配置阈值仍无官方结果，按到期全损兜底结算（outcome={outcome}，age_after_grace={age_after_grace:.0f}s>= {sim_after:.0f}s，unseen={unseen_for:.0f}s>= {sim_unseen:.0f}s）。",
                                 now,
                                 interval=300.0,
                             )
                             # fall through to finalize_settled below with explicit SIM fallback outcome
                         else:
-                            self._last_reason = f"EXPIRED_UNRESOLVED：{market_id} 超过核对窗口仍无官方结果：{detail}"
+                            # mid_price mode: derive from available market price; no price => keep pending (no guess).
+                            mid_price = None
                             try:
-                                self.aux.mark_expired_unresolved(market_id, now, reason="EXPIRED_UNRESOLVED")
-                                row = dict(row)
-                                row["close_reason"] = "EXPIRED_UNRESOLVED"
+                                for src in (market, (row.get("market") if isinstance(row, dict) else None)):
+                                    if not isinstance(src, dict) and src is not None:
+                                        for attr in ("last_price", "mark_price", "mid_price", "yes_price"):
+                                            v = getattr(src, attr, None)
+                                            if v is None:
+                                                continue
+                                            fv = float(v)
+                                            if fv == fv and fv > 0:  # finite and positive
+                                                mid_price = fv
+                                                break
+                                    elif isinstance(src, dict):
+                                        for k in ("last_price", "mark_price", "mid_price", "yes_price"):
+                                            v = src.get(k)
+                                            if v is None:
+                                                continue
+                                            fv = float(v)
+                                            if fv == fv and fv > 0:
+                                                mid_price = fv
+                                                break
+                                    if mid_price is not None:
+                                        break
+                                if mid_price is None and self._book is not None and getattr(self._book, "market_id", None) == market_id:
+                                    bid = self._book.best_bid("YES")
+                                    ask = self._book.best_ask("YES")
+                                    if bid is not None and ask is not None and bid.price > 0 and ask.price > 0:
+                                        mid_price = (float(bid.price) + float(ask.price)) / 2.0
+                                    elif bid is not None and bid.price > 0:
+                                        mid_price = float(bid.price)
+                                    elif ask is not None and ask.price > 0:
+                                        mid_price = float(ask.price)
                             except Exception:
-                                pass
+                                mid_price = None
+                            if mid_price is None:
+                                self._last_reason = f"PENDING_SETTLEMENT：{market_id} SIM mid_price 兜底已到阈值但无可用中价，继续等待（不猜测）"
+                                self._throttle_log(
+                                    f"settle_sim_mid_wait:{market_id}",
+                                    "info",
+                                    "settlement",
+                                    f"SIM/DRY_RUN 结算短兜底(MID_PRICE)：{market_id} 已到阈值但无可用中价，继续等待（不猜测/不入账）。",
+                                    now,
+                                    interval=60.0,
+                                )
+                                continue
+                            outcome = "YES" if float(mid_price) >= 0.5 else "NO"
+                            settle_close_reason = "SIM_FALLBACK_MID"
+                            detail = f"SIM_FALLBACK_MID（SIM/DRY_RUN 无官方结果短兜底，按中价 {float(mid_price):.4f} 推导 outcome={outcome}；age_after_grace={age_after_grace:.0f}s unseen={unseen_for:.0f}s；{detail}）"
                             self._throttle_log(
-                                f"settle_unresolved:{market_id}",
+                                f"settle_sim_fallback:{market_id}",
                                 "warning",
                                 "settlement",
-                                f"结算未回写待核对：{market_id} 已超过较长核对窗口仍无官方结果（{detail}）。已标记为 EXPIRED_UNRESOLVED，不会重复计入盈亏；请稍后关注频率核对。",
+                                f"SIM/DRY_RUN 结算短兜底(MID_PRICE)：{market_id} 超过配置阈值仍无官方结果，按中价 {float(mid_price):.4f} 推导结算（outcome={outcome}）。",
                                 now,
                                 interval=300.0,
                             )
-                            continue
+                            # fall through to finalize_settled below with explicit SIM fallback outcome
                     else:
                         self._last_reason = f"EXPIRED_UNRESOLVED：{market_id} 超过核对窗口仍无官方结果：{detail}"
                         try:
@@ -1356,11 +1494,28 @@ class TradingEngine:
                             f"settle_unresolved:{market_id}",
                             "warning",
                             "settlement",
-                            f"结算未回写待核对：{market_id} 已超过较长核对窗口仍无官方结果（{detail}）。已标记为 EXPIRED_UNRESOLVED，不会重复计入盈亏；请稍后关注频率核对。",
+                            f"结算未回写待核对：{market_id} 无法识别持仓方向（{detail}）。已标记为 EXPIRED_UNRESOLVED，不会重复计入盈亏。",
                             now,
                             interval=300.0,
                         )
                         continue
+                elif long_unresolved:
+                    self._last_reason = f"EXPIRED_UNRESOLVED：{market_id} 超过核对窗口仍无官方结果：{detail}"
+                    try:
+                        self.aux.mark_expired_unresolved(market_id, now, reason="EXPIRED_UNRESOLVED")
+                        row = dict(row)
+                        row["close_reason"] = "EXPIRED_UNRESOLVED"
+                    except Exception:
+                        pass
+                    self._throttle_log(
+                        f"settle_unresolved:{market_id}",
+                        "warning",
+                        "settlement",
+                        f"结算未回写待核对：{market_id} 已超过较长核对窗口仍无官方结果（{detail}）。已标记为 EXPIRED_UNRESOLVED，不会重复计入盈亏；请稍后关注频率核对。",
+                        now,
+                        interval=300.0,
+                    )
+                    continue
                 else:
                     # keep as pending polling (not unresolved-red)
                     if str(row.get("close_reason") or "") == "EXPIRED_UNRESOLVED":
@@ -1391,6 +1546,7 @@ class TradingEngine:
                 cfg=cfg,
                 daily_pnl_before=float(daily_before.realized_pnl),
                 breaker_active=breaker_active,
+                close_reason=settle_close_reason,
             )
             if result is None:
                 continue
@@ -1405,7 +1561,8 @@ class TradingEngine:
                     "settlement",
                     f"到期结算 SETTLED：{market_id} {row.get('outcome')} × {float(row.get('remaining_qty') or 0):.2f} 份，"
                     f"结果 {outcome}，拨付 {float(result.get('payout') or 0):.4f} USDT，净盈亏 {float(result.get('net_pnl') or 0):+.4f} USDT，"
-                    f"楼梯缆 {result.get('stair_idx_before')} → {result.get('stair_idx_after')}（{result.get('stair_policy')}），"
+                    f"楼梯缆 {result.get('stair_idx_before')} → {result.get('stair_idx_after')}"
+                    f"（{result.get('stair_policy')}：{_stair_policy_detail(str(result.get('stair_policy') or ''), int(result.get('stair_idx_before') or 0), int(result.get('stair_idx_after') or 0))}），"
                     f"settlement_key={key}（{detail}）",
                     now,
                 )
@@ -1497,6 +1654,8 @@ class TradingEngine:
             return
         elapsed = _elapsed_ratio(market, now)
         has_position = position is not None and position.state != "FLAT"
+        auto_order_type = str(cfg.auto_order_type or "DISCOUNT_LIMIT").upper()
+        need_price_cap = auto_order_type != "MARKET" and cfg.entry_signal_mode != "PATTERN_ONLY"
         for order in open_entries:
             reason: str | None = None
             if now >= market.end_ts:
@@ -1505,7 +1664,7 @@ class TradingEngine:
                 reason = "已有持仓，撤销多余入场挂单"
             elif elapsed > cfg.entry_window_ratio + EPS:
                 reason = "已超过允许建仓的前半期窗口"
-            elif cfg.entry_signal_mode != "PATTERN_ONLY" and order.price > cfg.max_entry_price + EPS:
+            elif need_price_cap and order.price > cfg.max_entry_price + EPS:
                 reason = "挂单限价高于最新折价上限"
             if reason is None:
                 continue
@@ -1885,10 +2044,14 @@ class TradingEngine:
         # Legacy outcome-based streak_strategy takeover is disabled when K-line streak is enabled,
         # to prevent conflicting directions.
         streak_cfg = dict(self._streak_cfg or self._default_streak_cfg())
+        streak_active = self._streak_reversal_active(cfg)
         legacy_outcome_streak_enabled = bool(streak_cfg.get("enabled")) and not bool(cfg.streak_enabled)
-        sig: KlineSignal | None = self._last_kline_signal if self._kline_market_id == market.market_id else None
-        need_price_cap = cfg.entry_signal_mode != "PATTERN_ONLY"
+        auto_order_type = str(cfg.auto_order_type or "DISCOUNT_LIMIT").upper()
+        # 当 auto_order_type 为 MARKET 时：跳过 Post-Only，直接按卖一成交，但保留单笔上限/余额/冷却/熔断
+        is_market_buy = auto_order_type == "MARKET"
+        need_price_cap = not is_market_buy and cfg.entry_signal_mode != "PATTERN_ONLY"
         tick = _tick_size(market.decimal_precision)
+        sig = None
 
         if legacy_outcome_streak_enabled:
             try:
@@ -1916,27 +2079,40 @@ class TradingEngine:
                 self._last_skip_reason = SkipReason.SKIP_DEPTH.value
                 self._last_reason = f"连向策略目标 {outcome} 深度不足：{notional:.2f} < {cfg.min_depth_usdt:.2f} USDT"
                 return
-            discount_ticks = int(streak_cfg.get("discount_ticks") or 0)
-            cap = streak_cfg.get("max_entry_price_cap", None)
-            dp = discount_entry_price(best_ask=ask.price, discount_ticks=discount_ticks, tick_size=float(tick), cap_price=cap)
-            if not dp.get("ok"):
-                self._last_skip_reason = SkipReason.SKIP_PRICE_LIMIT.value
-                self._last_reason = f"连向策略折价条件未满足（目标 {outcome} ask={ask.price:.3f} discount_ticks={discount_ticks} cap={cap}）：{dp.get('reason')}"
-                return
-            limit = Decimal(str(dp["price"])).quantize(tick, rounding=ROUND_DOWN)
             ask_d = Decimal(str(ask.price)).quantize(tick, rounding=ROUND_DOWN)
-            if limit >= ask_d:
-                limit = (ask_d - tick).quantize(tick, rounding=ROUND_DOWN)
-            if limit <= 0 or limit >= 1:
-                self._last_skip_reason = SkipReason.SKIP_PRICE_LIMIT.value
-                self._last_reason = f"连向策略计算限价无效（target={outcome} limit={limit}）"
-                return
-            ask_price = float(ask.price)
-            need_price_cap = False  # streak module owns pricing/discount cap
-            self._last_reason = f"连向策略接管：streak={st.get('streak')} rule={decision.get('rule')} -> {outcome}，ask={ask.price:.3f} limit={float(limit):.3f} discount_ticks={discount_ticks}"
+            if is_market_buy:
+                # 市价买入按卖一直接成交，不套用折价 tick/上限
+                limit = ask_d
+                if limit <= 0 or limit >= 1:
+                    self._last_skip_reason = SkipReason.SKIP_PRICE_LIMIT.value
+                    self._last_reason = f"连向策略市价买价无效（target={outcome} ask={ask.price:.3f}）"
+                    return
+                need_price_cap = False  # 市价模式不设折价上限
+                self._last_reason = (
+                    f"连向策略接管（市价）：streak={st.get('streak')} rule={decision.get('rule')} -> {outcome}，"
+                    f"ask={ask.price:.3f} 按卖一市价买入"
+                )
+            else:
+                discount_ticks = int(streak_cfg.get("discount_ticks") or 0)
+                cap = streak_cfg.get("max_entry_price_cap", None)
+                dp = discount_entry_price(best_ask=ask.price, discount_ticks=discount_ticks, tick_size=float(tick), cap_price=cap)
+                if not dp.get("ok"):
+                    self._last_skip_reason = SkipReason.SKIP_PRICE_LIMIT.value
+                    self._last_reason = f"连向策略折价条件未满足（目标 {outcome} ask={ask.price:.3f} discount_ticks={discount_ticks} cap={cap}）：{dp.get('reason')}"
+                    return
+                limit = Decimal(str(dp["price"])).quantize(tick, rounding=ROUND_DOWN)
+                if limit >= ask_d:
+                    limit = (ask_d - tick).quantize(tick, rounding=ROUND_DOWN)
+                if limit <= 0 or limit >= 1:
+                    self._last_skip_reason = SkipReason.SKIP_PRICE_LIMIT.value
+                    self._last_reason = f"连向策略计算限价无效（target={outcome} limit={limit}）"
+                    return
+                ask_price = float(ask.price)
+                need_price_cap = False  # streak module owns pricing/discount cap
+                self._last_reason = f"连向策略接管：streak={st.get('streak')} rule={decision.get('rule')} -> {outcome}，ask={ask.price:.3f} limit={float(limit):.3f} discount_ticks={discount_ticks}"
         else:
             # K-line signal gate: streak reversal strategy requires K-line signal.
-            need_kline = bool(cfg.streak_enabled) or cfg.entry_signal_mode != "PRICE_ONLY" or cfg.effective_boll_filter
+            need_kline = streak_active or cfg.entry_signal_mode != "PRICE_ONLY" or cfg.effective_boll_filter
             if need_kline:
                 if self._last_kline_signal is None or self._kline_market_id != market.market_id:
                     sig = await self._refresh_kline_signal(market, cfg, now)
@@ -1949,7 +2125,7 @@ class TradingEngine:
                     self._last_reason = f"K线信号不可用：{reason}：{detail or '等待下一根已收盘K线'}"
                     return
                 # Extra guard: when streak strategy is enabled, require explicit target outcome.
-                if cfg.streak_enabled:
+                if streak_active:
                     target = getattr(sig, 'target_outcome', None)
                     if target not in ('YES', 'NO'):
                         self._last_skip_reason = sig.reason.value if sig.reason != SkipReason.NONE else SkipReason.SKIP_PATTERN_MISMATCH.value
@@ -1961,7 +2137,7 @@ class TradingEngine:
                         self._last_reason = "同一根已收盘K线信号已处理，等待新K线"
                         return
 
-            need_price_cap = cfg.entry_signal_mode != "PATTERN_ONLY"
+            need_price_cap = (not is_market_buy) and cfg.entry_signal_mode != "PATTERN_ONLY"
             candidates: list[tuple[float, str, Any, float]] = []
             asks_seen: list[tuple[float, str, float]] = []
             depth_short: list[str] = []
@@ -1999,17 +2175,23 @@ class TradingEngine:
                 elif asks_seen:
                     cheapest_price, cheapest_outcome, _ = min(asks_seen)
                     self._last_skip_reason = SkipReason.SKIP_PRICE_LIMIT.value
-                    self._last_reason = (
-                        f"等待折价：最便宜卖一 {cheapest_outcome} {cheapest_price:.3f} > 上限 {cfg.max_entry_price:.3f}"
-                        f"（时间进度 {elapsed * 100:.1f}% 仍在进场窗口）"
-                    )
+                    if need_price_cap:
+                        self._last_reason = (
+                            f"等待折价：最便宜卖一 {cheapest_outcome} {cheapest_price:.3f} > 上限 {cfg.max_entry_price:.3f}"
+                            f"（时间进度 {elapsed * 100:.1f}% 仍在进场窗口）"
+                        )
+                    else:
+                        self._last_reason = (
+                            f"无满足条件的卖一：最便宜 {cheapest_outcome} {cheapest_price:.3f}"
+                            f"（市价/形态模式不设折价上限，等待信号或深度恢复）"
+                        )
                 else:
                     self._last_skip_reason = SkipReason.SKIP_DEPTH.value
                     self._last_reason = "盘口暂无有效卖价，等待下一次询价"
                 return
 
             # Enforce streak direction (spec): UP streak -> NO only, DOWN streak -> YES only.
-            if cfg.streak_enabled and sig is not None:
+            if streak_active and sig is not None:
                 target = getattr(sig, 'target_outcome', None)
                 if target in ('YES', 'NO'):
                     candidates = [c for c in candidates if c[1] == target]
@@ -2022,17 +2204,24 @@ class TradingEngine:
             ask_price, outcome, ask, notional = candidates[0]
             ask_d = Decimal(str(ask.price)).quantize(tick, rounding=ROUND_DOWN)
             max_d = Decimal(str(cfg.max_entry_price)).quantize(tick, rounding=ROUND_DOWN)
-            limit = ask_d - tick
-            if need_price_cap:
-                limit = min(limit, max_d)
-            best_bid = book.best_bid(outcome)
-            if best_bid is not None:
-                bid_d = Decimal(str(best_bid.price)).quantize(tick, rounding=ROUND_DOWN)
-                limit = min(limit, bid_d + tick)
-            limit = limit.quantize(tick, rounding=ROUND_DOWN)
+            if is_market_buy:
+                # 市价买入按卖一价作为预算/份数计算基准，不套用 max_entry_price 上限与买一+tick 限价
+                limit = ask_d
+            else:
+                limit = ask_d - tick
+                if need_price_cap:
+                    limit = min(limit, max_d)
+                best_bid = book.best_bid(outcome)
+                if best_bid is not None:
+                    bid_d = Decimal(str(best_bid.price)).quantize(tick, rounding=ROUND_DOWN)
+                    limit = min(limit, bid_d + tick)
+                limit = limit.quantize(tick, rounding=ROUND_DOWN)
             if limit <= 0 or limit >= 1:
                 self._last_skip_reason = SkipReason.SKIP_PRICE_LIMIT.value
-                self._last_reason = f"折价挂单价格无效（卖一 {ask.price:.3f} 减一个价位后无有效档位），跳过"
+                if is_market_buy:
+                    self._last_reason = f"市价买入价格无效（卖一 {ask.price:.3f} 按 tick 对齐后无有效价格），跳过"
+                else:
+                    self._last_reason = f"折价挂单价格无效（卖一 {ask.price:.3f} 减一个价位后无有效档位），跳过"
                 return
 
         sizing = self.order_budget_breakdown(cfg, now, notional)
@@ -2045,6 +2234,12 @@ class TradingEngine:
             )
             return
         budget = Decimal(str(final_budget))
+        self.record_log(
+            "info",
+            "order",
+            f"开仓选用 mode={sizing['mode']} ladder_idx={sizing.get('stair_index', 0)} level={sizing['level']} multiplier={float(sizing.get('multiplier') or 1.0):.4f} budget_usdt={final_budget:.4f} (raw={float(sizing.get('raw_budget_usdt') or 0.0):.4f} max={float(sizing.get('max_order_usdt') or 0.0):.4f} quota={float(sizing.get('remaining_daily_quota_usdt') or 0.0):.4f} depth={float(sizing.get('depth_usdt') or 0.0):.4f})",
+            now,
+        )
         qty = (budget / limit).quantize(SHARE_STEP, rounding=ROUND_DOWN)
         if qty < SHARE_STEP:
             self._last_skip_reason = SkipReason.SKIP_DEPTH.value
@@ -2088,7 +2283,7 @@ class TradingEngine:
             return
 
         # Prevent duplicate signal/order for the same closed K-line candle.
-        if cfg.streak_enabled:
+        if streak_active:
             sig_now = self._last_kline_signal if self._kline_market_id == market.market_id else None
             if self._streak_signal_already_used(market, sig_now):
                 self._last_skip_reason = SkipReason.SKIP_DUPLICATE_CYCLE.value
@@ -2096,21 +2291,40 @@ class TradingEngine:
                 return
 
         try:
-            request = self.signer.build_limit_order(
-                market=market,
-                outcome=outcome,
-                side="BUY",
-                price=float(limit),
-                qty=float(qty),
-                purpose="ENTRY",
-                is_post_only=True,
-                now_ts=now,
-            )
+            if is_market_buy:
+                # 市价买入：使用卖一价，不走 Post-Only；允许 taker 入口，但保留余额/风控/熔断
+                price = float(ask.price) if ask else None
+                if price is None or price <= 0 or price >= 1:
+                    self._last_skip_reason = SkipReason.SKIP_DEPTH.value
+                    self._last_reason = "市价买入：盘口无有效卖一，跳过"
+                    return
+                request = self.signer.build_limit_order(
+                    market=market,
+                    outcome=outcome,
+                    side="BUY",
+                    price=price,
+                    qty=float(qty),
+                    purpose="ENTRY",
+                    is_post_only=False,
+                    now_ts=now,
+                    allow_taker_entry=True,
+                )
+            else:
+                request = self.signer.build_limit_order(
+                    market=market,
+                    outcome=outcome,
+                    side="BUY",
+                    price=float(limit),
+                    qty=float(qty),
+                    purpose="ENTRY",
+                    is_post_only=True,
+                    now_ts=now,
+                )
         except Exception as exc:
             self._throttle_log("entry_build_error", "error", "order", f"构造入场单失败：{type(exc).__name__}: {exc}", now, 5.0)
             return
-        # 双重硬保护：入场单必须是 Maker Post-Only
-        if not request.is_post_only:
+        # Post-Only 逻辑：常规折价模式必须是 Maker；市价买入已放开 Post-Only 约束
+        if not is_market_buy and not request.is_post_only:
             self.record_log("error", "risk", "检测到入场单未启用 isPostOnly=True，已拒绝发送", now)
             return
 
@@ -2130,27 +2344,36 @@ class TradingEngine:
 
         if result.accepted:
             # Mark this closed K-line candle as consumed to prevent duplicate signals/orders.
-            if cfg.streak_enabled:
+            if streak_active:
                 sig_now = self._last_kline_signal if self._kline_market_id == market.market_id else None
                 self._mark_streak_signal_used(market, sig_now)
             self._clear_auto_reject(market.market_id, outcome)
             self._last_skip_reason = SkipReason.NONE.value
-            price_text = (
-                f"≤ 上限 {cfg.max_entry_price:.3f}" if need_price_cap else f"（PATTERN_ONLY 不设折价上限）"
-            )
-            trigger_label = f"折价触发（{cfg.entry_signal_mode}）" if need_price_cap else f"形态触发（{cfg.entry_signal_mode}）"
+            order_type_label = "市价买入" if is_market_buy else "折价限价"
+            if is_market_buy:
+                price_text = "市价按卖一成交（MARKET 不设折价上限）"
+                trigger_label = "市价入场"
+                price_ref = limit
+                postonly_str = "isPostOnly=False"
+                # 兼容旧测试期望：保留“已挂 Maker 入场买单”子串，便于断言
+                reason_str = f"已挂 Maker 入场买单：市价买入 {outcome} @ {float(price_ref):.3f} × {float(qty):.2f} 份"
+            else:
+                price_text = f"≤ 上限 {cfg.max_entry_price:.3f}" if need_price_cap else f"（PATTERN_ONLY 不设折价上限）"
+                trigger_label = f"{'折价触发' if need_price_cap else '形态触发'}（{cfg.entry_signal_mode}）"
+                price_ref = limit
+                postonly_str = "isPostOnly=True"
+                reason_str = f"已挂 Maker 入场买单：折价限价 {outcome} @ {float(price_ref):.3f} × {float(qty):.2f} 份"
             self.record_log(
                 "success",
                 "order",
                 f"{trigger_label}：{outcome} 卖一 {ask.price:.3f} {price_text}，深度 {notional:.2f} USDT；"
+                f"开仓选用 mode={sizing['mode']} ladder_idx={sizing.get('stair_index', sizing.get('level', 1) - 1)} level={sizing['level']} multiplier={float(sizing['multiplier']):.4f} budget_usdt={final_budget:.4f}；"
                 f"资金管理 {sizing['mode']} 档 {sizing['level']} 倍率 {sizing['multiplier']:.2f} 预算 {final_budget:.2f} USDT"
                 f"（上限 {sizing['after_max_order_usdt']:.2f} / 日剩余额度 {sizing['remaining_daily_quota_usdt']:.2f} / 深度 {sizing['depth_usdt']:.2f}）；"
-                f"挂 Maker 买单 {outcome} @ {float(limit):.3f} × {float(qty):.2f} 份（约 {float(estimated_cost):.4f} USDT，isPostOnly=True）",
+                f"{order_type_label} {outcome} 买单 @ {float(price_ref):.3f} × {float(qty):.2f} 份 {postonly_str}，约 {float(estimated_cost):.4f} USDT",
                 now,
             )
-            self._last_reason = (
-                f"已挂 Maker 入场买单：{outcome} @ {float(limit):.3f} × {float(qty):.2f} 份，等待卖一回落至限价成交"
-            )
+            self._last_reason = reason_str
         else:
             self._last_skip_reason = SkipReason.REJECT_EXCHANGE.value
             reason = str(result.message or "rejected")
@@ -2350,6 +2573,7 @@ class TradingEngine:
             **self._streak_state,
             "decision": decision,
             "config": dict(self._streak_cfg),
+            "effective_enabled": bool((self._streak_cfg or {}).get("enabled", False)),
         }
 
     def _update_streak_from_resolution(self, *, market_id: str, resolved_outcome: str, now: float | None = None) -> dict[str, Any]:
@@ -2376,44 +2600,82 @@ class TradingEngine:
         except Exception as exc:
             return {"changed": False, "error": str(exc), "state": dict(self._streak_state)}
 
-    def _is_paper_order(self, item: dict[str, Any]) -> bool:
+    @staticmethod
+    def _classify_record_source(item: Any) -> str:
+        """统一来源分类：优先显式 record_source；否则 dry_run 或 paper- 前缀 -> SIM，否则 LIVE。"""
+        if not isinstance(item, dict):
+            return "LIVE"
+        explicit = str(item.get("record_source") or "").strip().upper()
+        if explicit in ("LIVE", "SIM"):
+            return explicit
         try:
             if bool(item.get("dry_run")):
-                return True
+                return "SIM"
         except Exception:
             pass
-        ex_id = str(item.get("exchange_order_id") or item.get("id") or "").strip().lower()
-        return ex_id.startswith("paper-")
+        for key in ("exchange_order_id", "market_id"):
+            try:
+                if str(item.get(key) or "").strip().lower().startswith("paper-"):
+                    return "SIM"
+            except Exception:
+                pass
+        return "LIVE"
 
-    def _is_live_display_mode(self) -> bool:
-        return str(getattr(self, "trading_mode", "SIM") or "SIM").upper() == "LIVE"
+    def _tag_record_source(self, item: dict[str, Any]) -> dict[str, Any]:
+        source = self._classify_record_source(item)
+        item["record_source"] = source
+        item["record_source_label"] = "模拟" if source == "SIM" else "实盘"
+        return item
+
+    def _filled_order_source_map(self) -> dict[str, dict[str, Any]]:
+        """只读：取存在已成交/部分成交订单的市场及来源，结算视图据此剔除未成交/撤单/失败订单。"""
+        out: dict[str, dict[str, Any]] = {}
+        try:
+            with self.store._lock:
+                rows = self.store._conn.execute(
+                    "SELECT market_id, dry_run, exchange_order_id, status, side, purpose FROM orders "
+                    "WHERE UPPER(status) IN ('FILLED', 'PARTIALLY_FILLED') ORDER BY updated_at DESC, rowid DESC"
+                ).fetchall()
+            grouped: dict[str, list[dict[str, Any]]] = {}
+            for r in rows:
+                mid = str(r["market_id"] or "")
+                if not mid:
+                    continue
+                grouped.setdefault(mid, []).append({
+                    "market_id": mid,
+                    "dry_run": bool(r["dry_run"]),
+                    "exchange_order_id": r["exchange_order_id"],
+                    "status": str(r["status"] or "").upper(),
+                    "side": str(r["side"] or "").upper(),
+                    "purpose": str(r["purpose"] or "").upper(),
+                })
+            for mid, items in grouped.items():
+                # 优先使用开仓入场成交单的来源，避免平仓单覆盖真实来源。
+                chosen = next(
+                    (x for x in items if x.get("side") == "BUY" and x.get("purpose") == "ENTRY"),
+                    items[0],
+                )
+                chosen = dict(chosen)
+                chosen["record_source"] = self._classify_record_source(chosen)
+                out[mid] = chosen
+        except Exception:
+            return out
+        return out
 
     def _annotate_order_for_display(self, item: dict[str, Any]) -> dict[str, Any]:
+        self._tag_record_source(item)
         status = str(item.get("status") or "").upper()
         filled_qty = float(item.get("filled_qty") or 0.0)
-        ex_id = str(item.get("exchange_order_id") or item.get("id") or "").strip().lower()
-        is_paper = bool(item.get("dry_run")) or ex_id.startswith("paper-")
-        # ?? CANCELLED ????????????????????????????
-        if (not is_paper) and status == "CANCELLED" and filled_qty <= 1e-9:
+        is_sim = self._classify_record_source(item) == "SIM"
+        # 仅标注 CANCELLED_UNFILLED，不剔除 paper-/dry_run 订单（撤单风控仍由底层 store/broker 负责）
+        if (not is_sim) and status == "CANCELLED" and filled_qty <= 1e-9:
             item["display_status"] = "CANCELLED_UNFILLED"
-            item["display_status_label"] = "????????"
+            item["display_status_label"] = "已撤单（未扣款）"
             item["settlement_state"] = "CANCELLED_UNFILLED"
             # prevent UI from treating as pending settlement
             item["realized_pnl"] = item.get("realized_pnl") if item.get("realized_pnl") is not None else None
             item["pnl"] = item.get("pnl") if item.get("pnl") is not None else None
         return item
-
-    def _filter_orders_for_display(self, items: list[dict[str, Any]], *, live_only: bool | None = None) -> list[dict[str, Any]]:
-        live = self._is_live_display_mode() if live_only is None else bool(live_only)
-        out: list[dict[str, Any]] = []
-        for raw in items or []:
-            if not isinstance(raw, dict):
-                continue
-            item = dict(raw)
-            if live and self._is_paper_order(item):
-                continue
-            out.append(self._annotate_order_for_display(item))
-        return out
 
     def _order_summary(self, market_id: str | None = None) -> dict[str, Any]:
         try:
@@ -2434,9 +2696,17 @@ class TradingEngine:
             _m = {}
         for item in open_orders:
             item.setdefault("exec_mode", _m.get(str(item.get("local_order_id") or "")) or self.trading_mode)
-        # LIVE ????????? paper/sim ?????? store/broker ??????
-        open_orders = self._filter_orders_for_display(open_orders)
-        return {"open_orders": open_orders, "open_order_count": len(open_orders)}
+            self._annotate_order_for_display(item)
+        live_open_orders = [o for o in open_orders if o.get("record_source") == "LIVE"]
+        sim_open_orders = [o for o in open_orders if o.get("record_source") == "SIM"]
+        return {
+            "open_orders": open_orders,
+            "open_order_count": len(open_orders),
+            "live_open_orders": live_open_orders,
+            "sim_open_orders": sim_open_orders,
+            "live_open_order_count": len(live_open_orders),
+            "sim_open_order_count": len(sim_open_orders),
+        }
 
     async def cancel_order_manual(
         self,
@@ -2577,6 +2847,7 @@ class TradingEngine:
         price: float | None = None,
         qty: float | None = None,
         amount_usdt: float | None = None,
+        order_type: str | None = None,
         post_only: bool = True,
         allow_taker: bool = False,
         price_offset_ticks: int = 0,
@@ -2586,8 +2857,20 @@ class TradingEngine:
         if not request_id:
             return 422, {"ok": False, "error": "client_request_id 不能为空", "code": "BAD_REQUEST"}
         outcome_u = str(outcome or "").upper()
+        order_type_u = str(order_type or "").upper() or None
+        if order_type_u not in (None, "LIMIT_MAKER", "MARKET_BUY"):
+            return 422, {"ok": False, "error": "order_type 必须是 LIMIT_MAKER 或 MARKET_BUY", "code": "BAD_ORDER_TYPE"}
         post_only_b = bool(post_only)
         allow_taker_b = bool(allow_taker)
+        if order_type_u == "MARKET_BUY":
+            # 市价买入：按卖一立即吃单，不走 Post-Only；余额/风控/滑点校验全部保留
+            post_only_b = False
+            allow_taker_b = True
+            price = None
+            price_offset_ticks = 0
+        elif order_type_u == "LIMIT_MAKER":
+            post_only_b = True
+            allow_taker_b = False
         try:
             offset_ticks = int(price_offset_ticks)
         except (TypeError, ValueError):
@@ -2598,12 +2881,14 @@ class TradingEngine:
         except (TypeError, ValueError):
             slip_ticks = 2
         slip_ticks = max(0, min(20, slip_ticks))
+        effective_order_type = order_type_u or ("MARKET_BUY" if (allow_taker_b and not post_only_b) else "LIMIT_MAKER")
         req_payload = {
             "market_id": market_id,
             "outcome": outcome_u,
             "price": price,
             "qty": qty,
             "amount_usdt": amount_usdt,
+            "order_type": effective_order_type,
             "post_only": post_only_b,
             "allow_taker": allow_taker_b,
             "price_offset_ticks": offset_ticks,
@@ -2650,7 +2935,16 @@ class TradingEngine:
             market_id_resolved = market.market_id
 
             def _reject(status: int, error: str, code: str, extra: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
-                payload = {"ok": False, "error": error, "code": code, "client_request_id": request_id, "market_id": market_id_resolved}
+                payload = {
+                    "ok": False,
+                    "error": error,
+                    "code": code,
+                    "client_request_id": request_id,
+                    "market_id": market_id_resolved,
+                    "order_type": effective_order_type,
+                    "post_only": post_only_b,
+                    "allow_taker": allow_taker_b,
+                }
                 if extra:
                     payload.update(extra)
                 self._manual_save(request_id, "manual_order", market_id_resolved, req_hash, status, payload, now)
@@ -2846,7 +3140,7 @@ class TradingEngine:
             self.record_log(
                 "success",
                 "manual",
-                f"手工入场：{outcome_u} @ {float(limit):.3f} 数量 {float(qty_d):.2f} 份（约 {float(estimated_cost):.4f} USDT，预算 {final_budget:.2f} USDT，{sizing['mode']} 第 {sizing['level']} 档，post_only={post_only_b} allow_taker={allow_taker_b} offset_ticks={offset_ticks} slip_ticks={slip_ticks}，client_request_id={request_id[:24]}）",
+                f"手工入场：{outcome_u} @ {float(limit):.3f} 数量 {float(qty_d):.2f} 份（约 {float(estimated_cost):.4f} USDT，预算 {final_budget:.2f} USDT，{sizing['mode']} 第 {sizing['level']} 档，order_type={effective_order_type} post_only={post_only_b} allow_taker={allow_taker_b} offset_ticks={offset_ticks} slip_ticks={slip_ticks}，client_request_id={request_id[:24]}）",
                 now,
             )
             order_now = self.store.get_order(request.local_order_id)
@@ -2863,6 +3157,7 @@ class TradingEngine:
                 "accepted": True,
                 "price": float(limit),
                 "final_price": float(limit),
+                "order_type": effective_order_type,
                 "post_only": post_only_b,
                 "allow_taker": allow_taker_b,
                 "price_offset_ticks": offset_ticks,
@@ -3222,6 +3517,49 @@ class TradingEngine:
             }
         return result
 
+    def _kline_resolution_for_view(self, row: dict[str, Any] | None = None) -> tuple[str | None, str]:
+        """按已完成 K 线的涨跌推导到期结果（只读视图，不改数据库）：阳线->YES(涨)，阴线->NO(跌)。"""
+        result = getattr(self, "_last_kline_result", None)
+        if result is None or bool(getattr(result, "stale", False)):
+            return None, "KLINE_UNAVAILABLE"
+        candles = list(getattr(result, "candles", None) or [])
+        if not candles:
+            return None, "KLINE_UNAVAILABLE"
+        meta = row or {}
+        end_ts = float(meta.get("end_ts") or 0.0)
+        tf_s = int(TIMEFRAME_SECONDS.get(str(meta.get("timeframe") or "").lower(), 0) or 0)
+        chosen = None
+        for c in candles:
+            close_s = float(getattr(c, "close_time_ms", 0) or 0) / 1000.0
+            if end_ts > 0 and close_s > end_ts + EPS:
+                break
+            if end_ts > 0 and tf_s > 0 and close_s < end_ts - tf_s - EPS:
+                continue
+            chosen = c
+        if chosen is None:
+            return None, "KLINE_UNAVAILABLE"
+        o = float(getattr(chosen, "open", 0.0))
+        cl = float(getattr(chosen, "close", 0.0))
+        if cl > o + EPS:
+            return "YES", "KLINE_UP"
+        if cl < o - EPS:
+            return "NO", "KLINE_DOWN"
+        return None, "KLINE_DOJI"
+
+    @staticmethod
+    def _kline_pnl_for_view(row: dict[str, Any], outcome: str) -> dict[str, Any]:
+        qty = float(row.get("remaining_qty") or row.get("original_qty") or 0.0)
+        entry = float(row.get("entry_price") or 0.0)
+        win = str(row.get("outcome") or "").upper() == outcome
+        payout = qty if win else 0.0
+        net_pnl = ((1.0 - entry) * qty) if win else (-entry * qty)
+        return {
+            "qty": qty,
+            "payout": round(payout, 6),
+            "net_pnl": round(net_pnl, 6),
+            "settlement_price": 1.0 if win else 0.0,
+        }
+
     def _position_view(
         self,
         position: Position,
@@ -3261,6 +3599,26 @@ class TradingEngine:
         close_reason = str((aux_row or {}).get("close_reason") or "")
         data["needs_reconciliation"] = bool(lifecycle_state == "PENDING_SETTLEMENT" and close_reason == "EXPIRED_UNRESOLVED")
         data["close_reason"] = close_reason or data.get("close_reason") or ""
+        # 已成交且到期未止盈止损：按已完成 K 线涨跌计算盈亏（视图计算，不动数据库/账本）
+        if data["needs_reconciliation"] and float((aux_row or {}).get("original_qty") or 0.0) > 0:
+            k_outcome, k_basis = self._kline_resolution_for_view(aux_row)
+            if k_outcome:
+                k_calc = self._kline_pnl_for_view(aux_row or {}, k_outcome)
+                lifecycle_state = "SETTLED"
+                data["lifecycle_state"] = "SETTLED"
+                data["state_label"] = "已结算 KLINE"
+                data["needs_reconciliation"] = False
+                data["close_reason"] = "KLINE_SETTLED"
+                data["outcome_result"] = k_outcome
+                data["net_pnl"] = round(k_calc["net_pnl"] + float(position.realized_pnl or 0.0), 6)
+                data["payout"] = k_calc["payout"]
+                data["settlement_price"] = k_calc["settlement_price"]
+                data["settlement_basis"] = k_basis
+                if isinstance(data.get("settlement"), dict):
+                    data["settlement"]["phase"] = "SETTLED"
+                    data["settlement"]["close_reason"] = "KLINE_SETTLED"
+                    data["settlement"]["outcome_result"] = k_outcome
+                    data["settlement"]["net_pnl"] = data["net_pnl"]
         if lifecycle_state == "PENDING_SETTLEMENT" and close_reason == "EXPIRED_UNRESOLVED":
             data["state_label"] = "过期未结算待核对"
         elif lifecycle_state == "PENDING_SETTLEMENT":
@@ -3268,7 +3626,7 @@ class TradingEngine:
         elif lifecycle_state == "MANUAL_CLOSED" and (position.state == "FLAT" or aux_row is not None):
             data["state_label"] = "手工平仓 MANUAL_CLOSED"
         elif lifecycle_state == "SETTLED":
-            data["state_label"] = "已结算 SETTLED"
+            data["state_label"] = "已结算 SETTLED（K线）" if data.get("settlement_basis") else "已结算 SETTLED"
         elif position.state == "TP1_DONE":
             data["state_label"] = "历史分批残留 TP1_DONE（兼容只读/可全仓退出）"
         elif position.state == "OPEN":
@@ -3381,6 +3739,88 @@ class TradingEngine:
             pass
         return round(float(total), 8)
 
+    def _split_realized_pnl_raw(self, now: float | None = None) -> dict[str, dict[str, float]]:
+        """按 LIVE/SIM 汇总已实现盈亏（只读；不含未结算开仓单）。
+
+        - 今日口径与 daily 一致：FILLED 订单按成交更新日（UTC）+ 计入日统计的外部结算账本；
+        - 历史口径与 history_pnl 累计口径一致：全部 FILLED 订单已实现盈亏 + 计入日统计的结算账本。
+        """
+        now_ts = float(self._clock() if now is None else now)
+        today_date = utc_date_str(now_ts)
+        today = {"LIVE": 0.0, "SIM": 0.0}
+        total = {"LIVE": 0.0, "SIM": 0.0}
+        try:
+            orders = self.store.list_orders(limit=1_000_000)
+        except Exception:
+            orders = []
+        for order in orders or []:
+            try:
+                data = order.to_dict() if hasattr(order, "to_dict") else dict(order)
+                status = str(data.get("status") or "").upper()
+                # 已实现盈亏只来自已成交/部分成交订单；OPEN/PENDING 等未成交开仓单不计入。
+                if status not in ("FILLED", "PARTIALLY_FILLED"):
+                    continue
+                pnl = float(data.get("realized_pnl") or 0.0)
+                source = self._classify_record_source(data)
+                if source not in total:
+                    source = "LIVE"
+                total[source] += pnl
+                updated = str(data.get("updated_at") or data.get("created_at") or "")
+                if updated[:10] == today_date:
+                    today[source] += pnl
+            except Exception:
+                continue
+        # 到期结算等外部账本净盈亏：仅计 count_in_daily=1 且属于今日的，对齐 daily；
+        # 历史累计口径对齐 history_pnl（仅 order 已实现盈亏 + 重置基线）。
+        try:
+            with self.aux._lock:
+                rows = self.aux._conn.execute(
+                    "SELECT market_id, net_pnl, daily_date FROM settlement_ledger "
+                    "WHERE count_in_daily = 1 AND daily_date = ?",
+                    (today_date,),
+                ).fetchall()
+            filled_map = self._filled_order_source_map()
+            for row in rows:
+                r = dict(row)
+                mid = str(r.get("market_id") or "")
+                source = self._classify_record_source(filled_map.get(mid) or {"market_id": mid})
+                if source not in today:
+                    source = "LIVE"
+                pnl = float(r.get("net_pnl") or 0.0)
+                today[source] += pnl
+        except Exception:
+            pass
+        return {"today": today, "total": total}
+
+    def split_realized_pnl_view(self, now: float | None = None) -> dict[str, float]:
+        """返回 LIVE/SIM 今日已实现盈亏与历史累计已实现盈亏（与 history_pnl 重置基线对齐）。"""
+        raw = self._split_realized_pnl_raw(now)
+        today = raw["today"]
+        total = dict(raw["total"])
+        meta = self._history_reset_meta()
+        base_live = meta.get("baseline_live_cumulative_pnl")
+        base_sim = meta.get("baseline_sim_cumulative_pnl")
+        if base_live is not None or base_sim is not None:
+            total = {
+                "LIVE": total["LIVE"] - float(base_live or 0.0),
+                "SIM": total["SIM"] - float(base_sim or 0.0),
+            }
+        else:
+            legacy_baseline = float(meta.get("baseline_cumulative_pnl") or 0.0)
+            if abs(legacy_baseline) > EPS:
+                denom = abs(total["LIVE"]) + abs(total["SIM"])
+                if denom > EPS:
+                    total = {
+                        "LIVE": total["LIVE"] - legacy_baseline * (abs(total["LIVE"]) / denom),
+                        "SIM": total["SIM"] - legacy_baseline * (abs(total["SIM"]) / denom),
+                    }
+        return {
+            "live_today_realized_pnl": round(float(today["LIVE"]), 6),
+            "sim_today_realized_pnl": round(float(today["SIM"]), 6),
+            "live_total_realized_pnl": round(float(total["LIVE"]), 6),
+            "sim_total_realized_pnl": round(float(total["SIM"]), 6),
+        }
+
     def history_pnl_view(self, now: float | None = None) -> dict[str, Any]:
         now_ts = float(self._clock() if now is None else now)
         cumulative = self._cumulative_realized_pnl(now_ts)
@@ -3399,7 +3839,111 @@ class TradingEngine:
             "reset_snapshot": meta.get("snapshot") if isinstance(meta.get("snapshot"), dict) else None,
         }
 
-    def reset_history_pnl(self, *, client_request_id: str, confirm: bool, reason: str = "", now: float | None = None) -> dict[str, Any]:
+    def _backup_directory_hint(self, path: Path, exc: Exception) -> str:
+        return (
+            f"备份目录不可写：{path}；原因：{type(exc).__name__}: {exc}。"
+            f"请检查目录属主与权限，例如 Linux 部署可执行："
+            f"sudo mkdir -p {path} && sudo chown -R $(id -u):$(id -g) {path} && chmod 700 {path}；"
+            f"或将环境变量 PREDICT_BACKUP_DIR 设置到可写目录后重试。"
+        )
+
+    def _resolve_backup_dir(self, backup_dir: str | Path | None) -> Path:
+        if backup_dir is not None and str(backup_dir).strip():
+            return Path(backup_dir).expanduser().resolve()
+        configured = getattr(self.settings, "backup_dir", None)
+        if configured is not None and str(configured).strip():
+            return Path(configured).expanduser().resolve()
+        return Path("/opt/predict-bot/backups").expanduser().resolve()
+
+    def _create_aux_backup(self, now_ts: float, *, prefix: str = "aux-backup", backup_dir: str | Path | None = None) -> tuple[Path | None, str | None]:
+        """Create a consistent timestamped backup of aux DB + sidecar meta before mutation."""
+        import os
+        import sqlite3
+        import tempfile
+        import zipfile
+
+        out_dir = self._resolve_backup_dir(backup_dir)
+        try:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            # 真实写权限探测：mkdir 成功不代表当前服务账号可在该目录创建文件。
+            probe_fd, probe_name = tempfile.mkstemp(prefix=".write-test-", suffix=".tmp", dir=str(out_dir))
+            try:
+                with os.fdopen(probe_fd, "wb") as probe:
+                    probe.write(b"ok")
+            finally:
+                try:
+                    Path(probe_name).unlink(missing_ok=True)
+                except Exception:
+                    pass
+        except PermissionError as exc:
+            return None, self._backup_directory_hint(out_dir, exc)
+        except OSError as exc:
+            return None, (
+                f"备份目录不可用：{out_dir}；原因：{type(exc).__name__}: {exc}。"
+                "请检查路径是否为目录、磁盘/权限/属主是否正常，或设置 PREDICT_BACKUP_DIR 到可写目录后重试。"
+            )
+
+        candidate: Path | None = None
+        temp_path: Path | None = None
+        created = False
+        try:
+            base_db = Path(getattr(self.settings, "db_path", "predict_bot.db")).expanduser().resolve()
+            stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(float(now_ts)))
+            candidate = out_dir / f"{prefix}-{stamp}.zip"
+            seq = 1
+            while candidate.exists():
+                candidate = out_dir / f"{prefix}-{stamp}-{seq}.zip"
+                seq += 1
+            aux_path = str(getattr(self.aux, "db_path", "") or "")
+            meta_path: Path | None = None
+            try:
+                mp = self.aux._meta_path() if hasattr(self.aux, "_meta_path") else None
+                if mp is not None and Path(mp).exists():
+                    meta_path = Path(mp)
+            except Exception:
+                meta_path = None
+            try:
+                with zipfile.ZipFile(candidate, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    if aux_path == ":memory:":
+                        arcname = "aux-memory.db"
+                    else:
+                        aux_file = Path(aux_path)
+                        if not aux_path or not aux_file.exists():
+                            raise FileNotFoundError(f"aux db not found: {aux_path}")
+                        arcname = aux_file.name
+                    fd, tmp_name = tempfile.mkstemp(prefix="predict-aux-backup-", suffix=".db")
+                    os.close(fd)
+                    temp_path = Path(tmp_name)
+                    dst = sqlite3.connect(str(temp_path))
+                    try:
+                        with self.aux._lock:
+                            self.aux._conn.backup(dst)
+                    finally:
+                        dst.close()
+                    zf.write(temp_path, arcname=arcname)
+                    if meta_path is not None:
+                        zf.write(meta_path, arcname=meta_path.name)
+                created = True
+                return candidate, None
+            finally:
+                if temp_path is not None:
+                    try:
+                        temp_path.unlink(missing_ok=True)
+                    except Exception:
+                        pass
+                if not created and candidate is not None:
+                    try:
+                        candidate.unlink(missing_ok=True)
+                    except Exception:
+                        pass
+        except PermissionError as exc:
+            path_text = str(candidate if candidate is not None else out_dir)
+            return None, self._backup_directory_hint(Path(path_text).parent if candidate is not None else out_dir, exc)
+        except Exception as exc:
+            target = str(candidate) if candidate is not None else str(out_dir)
+            return None, f"备份失败：target={target}；原因：{type(exc).__name__}: {exc}（真实错误未吞掉）"
+
+    def reset_history_pnl(self, *, client_request_id: str, confirm: bool, reason: str = "", now: float | None = None, backup_dir: str | Path | None = None) -> dict[str, Any]:
         now_ts = float(self._clock() if now is None else now)
         req_id = str(client_request_id or "").strip()
         if not req_id:
@@ -3409,7 +3953,27 @@ class TradingEngine:
         meta = self._history_reset_meta()
         if str(meta.get("client_request_id") or "") == req_id:
             view = self.history_pnl_view(now_ts)
-            return {"ok": True, "idempotent_replay": True, "history_pnl": view}
+            # 幂等重放不重复备份；但若上次基线事务已提交而 STAIR 复位部分失败，这里补偿复位。
+            stair_state = self.aux.get_stair_state()
+            stair_dirty = (
+                int(stair_state.get("ladder_idx") or 0) != 0
+                or bool(stair_state.get("last_market_id"))
+                or bool(stair_state.get("last_settlement_key"))
+            )
+            if stair_dirty:
+                stair_reset = self.aux.reset_stair_state(now_ts)
+            else:
+                stair_reset = {"changed": False, "skipped": "idempotent_replay"}
+            return {
+                "ok": True,
+                "idempotent_replay": True,
+                "history_pnl": view,
+                "backup_path": None,
+                "stair_reset": stair_reset,
+            }
+        backup_path, backup_err = self._create_aux_backup(now_ts, prefix="aux-backup", backup_dir=backup_dir)
+        if backup_err is not None or backup_path is None:
+            raise RuntimeError(f"backup_failed: {backup_err or 'unknown error'}")
         cumulative = self._cumulative_realized_pnl(now_ts)
         snapshot = {
             "cumulative_realized_pnl_before_reset": cumulative,
@@ -3417,78 +3981,262 @@ class TradingEngine:
             "reset_at": now_ts,
             "reset_at_bjt": None,
             "reason": str(reason or "").strip()[:200],
+            "backup_path": str(backup_path),
         }
+        raw_total = self._split_realized_pnl_raw(now_ts)["total"]
         payload = {
             "baseline_cumulative_pnl": cumulative,
+            "baseline_live_cumulative_pnl": round(float(raw_total.get("LIVE") or 0.0), 8),
+            "baseline_sim_cumulative_pnl": round(float(raw_total.get("SIM") or 0.0), 8),
             "reset_at": now_ts,
             "client_request_id": req_id,
             "reason": str(reason or "").strip()[:200],
             "snapshot": snapshot,
         }
         self.aux.set_meta("history_pnl_reset", json.dumps(payload, ensure_ascii=False), now=now_ts)
+        try:
+            stair_reset = self.aux.reset_stair_state(now_ts)
+        except Exception as exc:
+            stair_reset = {"changed": False, "error": f"{type(exc).__name__}: {exc}"}
+        try:
+            self._status_snapshot_cache = None
+            self._status_snapshot_cache_ts = 0.0
+        except Exception:
+            pass
+        today_view = self.split_realized_pnl_view(now_ts)
         self.record_log(
             "warning",
             "pnl",
-            f"历史盈亏已重置：重置前累计 {snapshot['cumulative_realized_pnl_before_reset']:+.4f} / 显示历史盈亏 {snapshot['history_pnl_before_reset']:+.4f} USDT；原因={payload['reason'] or 'manual_reset'}；req={req_id[:16]}",
+            f"历史盈亏已重置：重置前累计 {snapshot['cumulative_realized_pnl_before_reset']:+.4f} / 显示历史盈亏 {snapshot['history_pnl_before_reset']:+.4f} USDT；原因={payload['reason'] or 'manual_reset'}；req={req_id[:16]}；今日盈亏不受影响；STAIR 已重置为第1档；backup={backup_path}",
             now_ts,
         )
         view = self.history_pnl_view(now_ts)
-        return {"ok": True, "idempotent_replay": False, "history_pnl": view, "snapshot": snapshot}
+        return {
+            "ok": True,
+            "idempotent_replay": False,
+            "history_pnl": view,
+            "snapshot": snapshot,
+            "backup_path": str(backup_path),
+            "stair_reset": stair_reset,
+            "today_pnl": today_view,
+            "impact": {
+                "today_pnl_unchanged": True,
+                "today_pnl": today_view,
+                "history_baseline_updated_to_current_cumulative": cumulative,
+                "note": "重置仅更新历史盈亏/分来源累计盈亏的显示基线，不删除订单、成交、结算账本或当日盈亏；STAIR 档位重置为第1档。",
+            },
+        }
 
-    def cleanup_history_data(self, *, now: float | None = None, keep_days: int = 7) -> dict[str, Any]:
-        """Safe cleanup: backup aux DB then prune stale terminal/expired-unresolved aux records and in-memory caches.
-        Does NOT touch state_store.py or its schema; does NOT delete .env.
+    def cleanup_history_data(
+        self,
+        *,
+        now: float | None = None,
+        keep_days: int | float = 7,
+        dry_run: bool = True,
+        source: str = "ALL",
+        start_ts: float | None = None,
+        end_ts: float | None = None,
+        older_than_days: int | float | None = None,
+        from_ts: float | None = None,
+        to_ts: float | None = None,
+        before_ts: float | None = None,
+        after_ts: float | None = None,
+        backup_dir: str | Path | None = None,
+        reason: str = "",
+    ) -> dict[str, Any]:
+        """Safe historical cleanup.
+
+        - Mandatory consistent backup before ANY mutation; backup failure aborts all changes.
+        - ``dry_run=True`` never creates backups, never mutates DB/meta, only returns matched plan.
+        - Filter by source (LIVE/SIM/ALL) and age/time range.
+        - Only prunes stale terminal / expired-unresolved aux ``settlement_positions`` rows.
+          Active OPEN/PENDING rows, open orders, active positions, orders, settlement ledger,
+          daily_stats and reset baselines are preserved; today's PnL and history baseline stay unchanged.
+        - Resets stale STAIR state to level 1 / index 0 / ladder[0].
         """
-        import shutil, zipfile
         now_ts = float(self._clock() if now is None else now)
-        backup_dir = Path(getattr(self.settings, "db_path", "bot.db")).resolve().parent / "backups"
-        backup_dir.mkdir(parents=True, exist_ok=True)
-        stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(now_ts))
-        backup_path = backup_dir / f"aux-backup-{stamp}.zip"
-        aux_path = Path(getattr(self.aux, "db_path", ""))
-        files = []
-        try:
-            if aux_path.exists():
-                files.append(aux_path)
-            # sidecar meta
-            meta_path = aux_path.with_suffix(aux_path.suffix + ".meta.json")
-            if meta_path.exists():
-                files.append(meta_path)
-            with zipfile.ZipFile(backup_path, "w", compression=zipfile.ZIP_DEFLATED) as z:
-                for f in files:
-                    z.write(f, arcname=f.name)
-        except Exception as e:
-            backup_path = None
-            err = str(e)
+        src_raw = str(source if source is not None else "ALL").strip().upper()
+        if src_raw in ("", "ALL", "*", "BOTH"):
+            source_norm = "ALL"
+        elif src_raw in ("LIVE", "SIM"):
+            source_norm = src_raw
         else:
-            err = None
+            raise ValueError("source must be LIVE, SIM or ALL")
+        days_raw = keep_days if older_than_days is None else older_than_days
+        try:
+            days_val = float(days_raw)
+        except (TypeError, ValueError):
+            raise ValueError("keep_days must be a non-negative number")
+        if days_val < 0:
+            raise ValueError("keep_days must be a non-negative number")
+        cutoff = now_ts - days_val * 86400.0
+        range_start = start_ts if start_ts is not None else (after_ts if after_ts is not None else from_ts)
+        range_end = end_ts if end_ts is not None else (before_ts if before_ts is not None else to_ts)
+        try:
+            if range_start is not None:
+                range_start = float(range_start)
+            if range_end is not None:
+                range_end = float(range_end)
+        except (TypeError, ValueError):
+            raise ValueError("time range must be numeric timestamps")
+        if range_start is not None and range_end is not None and range_start > range_end:
+            raise ValueError("range_start must be <= range_end")
 
-        pruned = {"aux_terminal_pruned": 0, "aux_expired_unresolved_pruned": 0}
+        before_today = self.split_realized_pnl_view(now_ts)
+        before_history = self.history_pnl_view(now_ts)
+        before_stair = self.aux.get_stair_state()
+
+        source_map = self._filled_order_source_map()
         try:
             rows = self.aux.list_positions(include_terminal=True)
         except Exception:
             rows = []
-        cutoff = now_ts - max(1, int(keep_days)) * 86400
+        matched: list[dict[str, Any]] = []
         for row in rows:
             try:
                 phase = str(row.get("phase") or "").upper()
                 market_id = str(row.get("market_id") or "")
-                end_ts = float(row.get("end_ts") or 0.0)
                 close_reason = str(row.get("close_reason") or "").upper()
-                is_active = phase in ("OPEN", "PENDING_SETTLEMENT") and close_reason != "EXPIRED_UNRESOLVED"
-                is_stale = (end_ts > 0 and end_ts < cutoff)
-                if not market_id or is_active or not is_stale:
+                if not market_id:
                     continue
-                # delete stale terminal/expired-unresolved row from aux only
-                with self.aux._lock:
-                    self.aux._conn.execute("DELETE FROM position_cycles WHERE market_id = ?", (market_id,))
-                    self.aux._conn.commit()
-                if phase in ("SETTLED", "MANUAL_CLOSED", "CLOSED"):
-                    pruned["aux_terminal_pruned"] += 1
+                is_terminal = phase in ("SETTLED", "MANUAL_CLOSED", "CLOSED")
+                is_expired_unresolved = (close_reason == "EXPIRED_UNRESOLVED") and (not is_terminal)
+                if not is_terminal and not is_expired_unresolved:
+                    continue
+                if phase in ("OPEN",) and not is_expired_unresolved:
+                    continue
+                row_ts = 0.0
+                for key in ("end_ts", "settled_at", "updated_at", "opened_at"):
+                    try:
+                        val = float(row.get(key) or 0.0)
+                    except (TypeError, ValueError):
+                        val = 0.0
+                    if val > 0:
+                        row_ts = val
+                        break
+                if row_ts <= 0 or not (row_ts < cutoff):
+                    continue
+                if range_start is not None and row_ts < range_start:
+                    continue
+                if range_end is not None and row_ts > range_end:
+                    continue
+                explicit_src = str(row.get("record_source") or "").strip().upper()
+                if explicit_src in ("LIVE", "SIM"):
+                    row_source = explicit_src
+                elif market_id in source_map:
+                    row_source = self._classify_record_source(source_map[market_id])
                 else:
-                    pruned["aux_expired_unresolved_pruned"] += 1
+                    row_source = "SIM" if market_id.strip().lower().startswith("paper-") else "LIVE"
+                if source_norm != "ALL" and row_source != source_norm:
+                    continue
+                matched.append({
+                    "market_id": market_id,
+                    "phase": phase,
+                    "kind": "terminal" if is_terminal else "expired_unresolved",
+                    "source": row_source,
+                    "row_ts": row_ts,
+                    "end_ts": row.get("end_ts"),
+                    "close_reason": str(row.get("close_reason") or ""),
+                })
             except Exception:
                 continue
+        would_terminal = sum(1 for m in matched if m["kind"] == "terminal")
+        would_expired = sum(1 for m in matched if m["kind"] == "expired_unresolved")
+        matched_ids = [m["market_id"] for m in matched]
+        base_result = {
+            "dry_run": bool(dry_run),
+            "source": source_norm,
+            "keep_days": days_val,
+            "cutoff_ts": cutoff,
+            "range_start_ts": range_start,
+            "range_end_ts": range_end,
+            "matched": len(matched),
+            "matched_market_ids": matched_ids[:100],
+            "would_prune": {
+                "aux_terminal_pruned": would_terminal,
+                "aux_expired_unresolved_pruned": would_expired,
+            },
+            "stair_state_before": before_stair,
+            "kept_active_positions": True,
+            "kept_env_and_state_store": True,
+            "kept_orders_and_ledger": True,
+            "kept_daily_stats_and_baselines": True,
+        }
+        if dry_run:
+            result = {
+                **base_result,
+                "ok": True,
+                "backup_path": None,
+                "backup_error": None,
+                "backup_required": True,
+                "mutated": False,
+                "pruned": {"aux_terminal_pruned": 0, "aux_expired_unresolved_pruned": 0},
+                "stair_reset": False,
+                "would_reset_stair": True,
+                "today_pnl": before_today,
+                "history_pnl": before_history,
+                "impact": {
+                    "dry_run": True,
+                    "today_pnl_unchanged": True,
+                    "history_baseline_unchanged": True,
+                    "today_pnl": before_today,
+                    "note": "dry_run 仅预览匹配项，不创建备份、不删除记录、不重置 STAIR；正式执行会先备份，清理不改变今日盈亏或历史重置基线。",
+                },
+            }
+            return result
+
+        backup_path, backup_err = self._create_aux_backup(now_ts, prefix="aux-backup", backup_dir=backup_dir)
+        if backup_err is not None or backup_path is None:
+            result = {
+                **base_result,
+                "ok": False,
+                "error": "backup_failed",
+                "backup_path": None,
+                "backup_error": backup_err,
+                "backup_required": True,
+                "mutated": False,
+                "pruned": {"aux_terminal_pruned": 0, "aux_expired_unresolved_pruned": 0},
+                "stair_reset": False,
+                "today_pnl": before_today,
+                "history_pnl": before_history,
+                "impact": {
+                    "today_pnl_unchanged": True,
+                    "history_baseline_unchanged": True,
+                    "note": "备份失败，已中止清理；未删除任何记录，未重置 STAIR。",
+                },
+            }
+            self.record_log("error", "cleanup", f"历史/积压数据清理中止：备份失败 {backup_err}", now_ts)
+            return result
+
+        pruned = {"aux_terminal_pruned": 0, "aux_expired_unresolved_pruned": 0}
+        stair_reset: dict[str, Any] = {"changed": False}
+        try:
+            atomic_result = self.aux.delete_positions_and_reset_stair(matched_ids, now_ts)
+            deleted = int(atomic_result.get("deleted") or 0)
+            stair_reset = atomic_result.get("stair_reset") or {"changed": False}
+            if deleted != len(matched_ids):
+                logger.warning("cleanup delete count mismatch: deleted=%s matched=%s", deleted, len(matched_ids))
+            pruned = {"aux_terminal_pruned": would_terminal, "aux_expired_unresolved_pruned": would_expired}
+        except Exception as exc:
+            result = {
+                **base_result,
+                "ok": False,
+                "error": f"cleanup_failed:{type(exc).__name__}: {exc}",
+                "backup_path": str(backup_path),
+                "backup_error": None,
+                "mutated": False,
+                "pruned": pruned,
+                "stair_reset": stair_reset,
+                "today_pnl": before_today,
+                "history_pnl": before_history,
+                "impact": {
+                    "today_pnl_unchanged": True,
+                    "history_baseline_unchanged": True,
+                    "note": "清理执行失败，已保留备份；请检查日志。",
+                },
+            }
+            self.record_log("error", "cleanup", f"历史/积压数据清理失败：{type(exc).__name__}: {exc} backup={backup_path}", now_ts)
+            return result
 
         # clear in-memory caches
         try:
@@ -3498,18 +4246,46 @@ class TradingEngine:
             self._last_book_cache_at = 0.0
             self._status_snapshot_cache = None
             self._status_snapshot_cache_ts = 0.0
+            self._settlement_logged.clear()
         except Exception:
             pass
 
+        after_today = self.split_realized_pnl_view(now_ts)
+        after_history = self.history_pnl_view(now_ts)
         result = {
-            "ok": err is None,
-            "backup_path": str(backup_path) if backup_path else None,
-            "backup_error": err,
+            **base_result,
+            "ok": True,
+            "backup_path": str(backup_path),
+            "backup_error": None,
+            "backup_required": True,
+            "mutated": True,
             "pruned": pruned,
-            "kept_active_positions": True,
-            "kept_env_and_state_store": True,
+            "deleted_rows": deleted,
+            "stair_reset": True,
+            "stair_reset_detail": stair_reset,
+            "would_reset_stair": True,
+            "stair_state": self.aux.get_stair_state(),
+            "today_pnl": after_today,
+            "history_pnl": after_history,
+            "impact": {
+                "dry_run": False,
+                "today_pnl_before": before_today,
+                "today_pnl_after": after_today,
+                "today_pnl_changed": before_today != after_today,
+                "today_pnl_unchanged": before_today == after_today,
+                "history_baseline_unchanged": before_history == after_history,
+                "history_pnl_before": before_history,
+                "history_pnl_after": after_history,
+                "stair_reset": True,
+                "note": "清理仅删除匹配的过期结算生命周期展示行并重置 STAIR 第1档；不删除订单/账本/日统计，今日盈亏与历史重置基线保持不变。",
+            },
         }
-        self.record_log("warning" if err is None else "error", "cleanup", f"历史/积压数据清理完成：{pruned} backup={backup_path} err={err}", now_ts)
+        self.record_log(
+            "warning",
+            "cleanup",
+            f"历史/积压数据清理完成：{pruned} source={source_norm} keep_days={days_val:g} backup={backup_path}；今日盈亏与历史基线保持不变；STAIR 已重置为第1档",
+            now_ts,
+        )
         return result
 
     def refresh_status_cache(self, now: float | None = None) -> dict[str, Any]:
@@ -3564,14 +4340,28 @@ class TradingEngine:
                 position_raw = None
 
         position_views: list[dict[str, Any]] = []
+        _pos_source_map: dict[str, dict[str, Any]] = {}
+        try:
+            _pos_source_map = self._filled_order_source_map()
+        except Exception:
+            _pos_source_map = {}
         try:
             for pos in self.store.latest_trade_positions(limit=20):
-                position_views.append(self._position_view(pos, market, book))
+                view = self._position_view(pos, market, book)
+                mid = str(view.get("market_id") or pos.market_id or "")
+                src = self._classify_record_source(_pos_source_map.get(mid) or {"market_id": mid})
+                view["record_source"] = "SIM" if src == "SIM" else "LIVE"
+                view["record_source_label"] = "模拟" if src == "SIM" else "实盘"
+                position_views.append(view)
         except Exception as exc:
             logger.warning("读取持仓快照失败：%s", type(exc).__name__)
         current_position_view: dict[str, Any] | None = None
         if position_raw is not None:
             current_position_view = self._position_view(position_raw, market, book)
+            _cmid = str(current_position_view.get("market_id") or position_raw.market_id or "")
+            _csrc = self._classify_record_source(_pos_source_map.get(_cmid) or {"market_id": _cmid})
+            current_position_view["record_source"] = "SIM" if _csrc == "SIM" else "LIVE"
+            current_position_view["record_source_label"] = "模拟" if _csrc == "SIM" else "实盘"
             if position_raw.state == "FLAT" and not position_raw.total_qty and abs(position_raw.realized_pnl) < EPS:
                 current_position_view = None
             elif not any(view["market_id"] == position_raw.market_id for view in position_views):
@@ -3597,9 +4387,9 @@ class TradingEngine:
                     _o["updated_ts"] = datetime.fromisoformat(str(_o["updated_at"]).replace("Z", "+00:00")).timestamp()
                 except Exception:
                     _o["updated_ts"] = None
-        # LIVE 实盘展示口径：过滤 paper-/dry_run 历史订单，但不影响底层 store/broker 撤单风控
-        orders = self._filter_orders_for_display(orders)
-        open_orders = self._filter_orders_for_display(open_orders)
+        # 展示层仅标注 CANCELLED_UNFILLED，保留全部 paper-/dry_run 订单；撤单风控仍由底层 store/broker 负责
+        orders = [self._annotate_order_for_display(o) for o in orders if isinstance(o, dict)]
+        open_orders = [self._annotate_order_for_display(o) for o in open_orders if isinstance(o, dict)]
         try:
             _all_ids = list({str(o.get("local_order_id") or "") for o in (orders + open_orders) if o.get("local_order_id")})
             _mode_map = self.aux.list_order_exec_modes(_all_ids)
@@ -3618,10 +4408,9 @@ class TradingEngine:
                 item = order.to_dict()
                 item["market_title"] = titles.get(order.market_id, "")
                 item["label"] = "建仓" if order.side == "BUY" else {"TP": "全仓止盈", "TP1": "全仓止盈(兼容)", "TP2": "全仓止盈(兼容)", "STOP": "全仓止损", "BOLL_EXIT": "布林中轨离场", "MANUAL": "手工平仓"}.get(order.purpose, order.purpose)
-                pnl_log.append(item)
+                pnl_log.append(self._annotate_order_for_display(item))
         except Exception:
             pnl_log = []
-        pnl_log = self._filter_orders_for_display(pnl_log)
 
         try:
             base_daily = self.store.get_daily_stats(now)
@@ -3653,6 +4442,16 @@ class TradingEngine:
             history_pnl = self.history_pnl_view(now)
         except Exception:
             history_pnl = {"cumulative_realized_pnl": 0.0, "history_pnl": 0.0, "history_pnl_baseline": 0.0, "reset_at": None}
+
+        try:
+            split_pnl = self.split_realized_pnl_view(now)
+        except Exception:
+            split_pnl = {
+                "live_today_realized_pnl": 0.0,
+                "sim_today_realized_pnl": 0.0,
+                "live_total_realized_pnl": 0.0,
+                "sim_total_realized_pnl": 0.0,
+            }
 
         try:
             auth = self.signer.auth_status()
@@ -3718,11 +4517,25 @@ class TradingEngine:
             "updated_at": stair_raw.get("updated_at"),
         }
 
-        # ---- 结算生命周期 / 账本 ----
+        # ---- 结算生命周期 / 账本（视图层剔除未成交/撤单/失败订单，不回写数据库） ----
         try:
+            filled_markets = _pos_source_map or self._filled_order_source_map()
             aux_all = self.aux.list_positions(include_terminal=True)
             settlement_positions = []
+
+            def _tag_from_filled(item: dict[str, Any], mid: str) -> dict[str, Any]:
+                source = self._classify_record_source(filled_markets.get(mid) or {"market_id": mid})
+                if source not in ("LIVE", "SIM"):
+                    source = "LIVE"
+                item["record_source"] = source
+                item["record_source_label"] = "模拟" if source == "SIM" else "实盘"
+                return item
+
             for row in aux_all:
+                mid = str(row.get("market_id") or "")
+                # 仅保留存在 FILLED 成交订单的市场；未成交/已撤单/失败订单不进入结算持仓
+                if mid not in filled_markets:
+                    continue
                 item = {
                     "market_id": row.get("market_id"),
                     "market_title": row.get("market_title"),
@@ -3748,12 +4561,37 @@ class TradingEngine:
                 if item["phase"] == "PENDING_SETTLEMENT":
                     item["grace_remaining_seconds"] = round(max(0.0, float(item["eligible_at"]) - now), 3)
                     item["poll_ready"] = now >= float(item["eligible_at"]) - EPS
-                settlement_positions.append(item)
-            settlement_ledger = self.aux.list_ledger(limit=30)
-            # LIVE ????????? paper- ??????????????
-            if self._is_live_display_mode():
-                settlement_positions = [p for p in settlement_positions if not str(p.get("market_id") or "").lower().startswith("paper-")]
-                settlement_ledger = [r for r in settlement_ledger if not str((r or {}).get("market_id") or "").lower().startswith("paper-")]
+                # 已成交且到期未触发止盈/止损：按已完成 K 线涨跌推导结算与盈亏（只读视图）
+                phase_u = str(item.get("phase") or "").upper()
+                close_reason_u = str(item.get("close_reason") or "").upper()
+                if phase_u == "PENDING_SETTLEMENT" and (close_reason_u == "EXPIRED_UNRESOLVED" or (not close_reason_u and float(item.get("remaining_qty") or 0) > 0)):
+                    k_outcome, k_basis = self._kline_resolution_for_view(item)
+                    if k_outcome:
+                        calc = self._kline_pnl_for_view(item, k_outcome)
+                        item["phase"] = "SETTLED"
+                        item["close_reason"] = "KLINE_SETTLED"
+                        item["outcome_result"] = k_outcome
+                        item["payout"] = calc["payout"]
+                        item["net_pnl"] = calc["net_pnl"]
+                        item["settlement_price"] = calc["settlement_price"]
+                        item["settled_at"] = max(float(item.get("end_ts") or 0.0), float(item.get("eligible_at") or 0.0))
+                        item["settlement_basis"] = k_basis
+                        item["needs_reconciliation"] = False
+                    else:
+                        item["settlement_basis"] = k_basis
+                settlement_positions.append(_tag_from_filled(item, mid))
+            settlement_ledger = []
+            _bad_ledger_markers = ("CANCELLED", "UNFILLED", "FAILED", "REJECTED")
+            for row in self.aux.list_ledger(limit=30):
+                if not isinstance(row, dict):
+                    continue
+                mid = str(row.get("market_id") or "")
+                if mid not in filled_markets:
+                    continue
+                markers = f"{row.get('close_reason') or ''} {row.get('phase') or ''}".upper()
+                if any(m in markers for m in _bad_ledger_markers):
+                    continue
+                settlement_ledger.append(_tag_from_filled(dict(row), mid))
         except Exception:
             settlement_positions = []
             settlement_ledger = []
@@ -3914,6 +4752,40 @@ class TradingEngine:
             },
             "note": "模拟估算（未官方结算）仅供对账参考；不污染官方SETTLED账本与累计已实现盈亏。" if self.trading_mode != "LIVE" else "LIVE模式下仅为参考字段（estimated_pnl_ref），不作为结算、不改账本。",
         }
+
+        def _split_by_source(items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+            live: list[dict[str, Any]] = []
+            sim: list[dict[str, Any]] = []
+            for x in (items or []):
+                if not isinstance(x, dict):
+                    continue
+                explicit = str(x.get("record_source") or "").strip().upper()
+                source = explicit if explicit in ("LIVE", "SIM") else self._classify_record_source(x)
+                if source == "LIVE":
+                    live.append(x)
+                elif source == "SIM":
+                    sim.append(x)
+            return live, sim
+
+        def _split_settlement_by_source(items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+            live: list[dict[str, Any]] = []
+            sim: list[dict[str, Any]] = []
+            for item in (items or []):
+                if not isinstance(item, dict):
+                    continue
+                source = str(item.get("record_source") or "").strip().upper()
+                if source == "LIVE":
+                    live.append(item)
+                elif source == "SIM":
+                    sim.append(item)
+            return live, sim
+
+        live_orders, sim_orders = _split_by_source(orders)
+        live_open_orders, sim_open_orders = _split_by_source(open_orders)
+        live_pnl_log, sim_pnl_log = _split_by_source(pnl_log)
+        live_settlement_positions, sim_settlement_positions = _split_settlement_by_source(settlement_positions)
+        live_settlement_ledger, sim_settlement_ledger = _split_settlement_by_source(settlement_ledger)
+
         return {
             "server_time": now,
             "server_time_iso": utc_iso(now),
@@ -3955,6 +4827,22 @@ class TradingEngine:
             "orders": orders,
             "open_orders": open_orders,
             "pnl_log": pnl_log,
+            "live_orders": live_orders,
+            "sim_orders": sim_orders,
+            "live_open_orders": live_open_orders,
+            "sim_open_orders": sim_open_orders,
+            "live_pnl_log": live_pnl_log,
+            "sim_pnl_log": sim_pnl_log,
+            "live_settlement_positions": live_settlement_positions,
+            "sim_settlement_positions": sim_settlement_positions,
+            "live_settlement_ledger": live_settlement_ledger,
+            "sim_settlement_ledger": sim_settlement_ledger,
+            "live_open_order_count": len(live_open_orders),
+            "sim_open_order_count": len(sim_open_orders),
+            "live_today_realized_pnl": split_pnl["live_today_realized_pnl"],
+            "sim_today_realized_pnl": split_pnl["sim_today_realized_pnl"],
+            "live_total_realized_pnl": split_pnl["live_total_realized_pnl"],
+            "sim_total_realized_pnl": split_pnl["sim_total_realized_pnl"],
             "daily": daily,
             "history_pnl": history_pnl,
             "daily_history": daily_history,

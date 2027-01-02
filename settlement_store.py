@@ -371,6 +371,95 @@ class AuxStore:
                 return {"ladder_idx": 0, "last_market_id": None, "last_settlement_key": None, "last_pnl": 0.0, "updated_at": None}
             return dict(row)
 
+    def reset_stair_state(self, now: float | None = None) -> dict[str, Any]:
+        """Reset stale STAIR ladder state to level 1 / index 0 (idempotent, transactional)."""
+        ts = float(time.time() if now is None else now)
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                before_row = self._conn.execute("SELECT * FROM stair_state WHERE id = 1").fetchone()
+                before = dict(before_row) if before_row is not None else {
+                    "ladder_idx": 0,
+                    "last_market_id": None,
+                    "last_settlement_key": None,
+                    "last_pnl": 0.0,
+                    "updated_at": None,
+                }
+                self._conn.execute(
+                    "INSERT INTO stair_state (id, ladder_idx, last_market_id, last_settlement_key, last_pnl, updated_at) "
+                    "VALUES (1, 0, NULL, NULL, 0, ?) "
+                    "ON CONFLICT(id) DO UPDATE SET ladder_idx = 0, last_market_id = NULL, "
+                    "last_settlement_key = NULL, last_pnl = 0, updated_at = excluded.updated_at",
+                    (ts,),
+                )
+                self._conn.execute("COMMIT")
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
+            now_row = self._conn.execute("SELECT * FROM stair_state WHERE id = 1").fetchone()
+            after = dict(now_row) if now_row is not None else {
+                "ladder_idx": 0,
+                "last_market_id": None,
+                "last_settlement_key": None,
+                "last_pnl": 0.0,
+                "updated_at": ts,
+            }
+            return {"before": before, "after": after, "changed": int(before.get("ladder_idx") or 0) != 0 or bool(before.get("last_market_id")) or bool(before.get("last_settlement_key"))}
+
+    def delete_positions_by_market_ids(self, market_ids: list[str]) -> int:
+        """Delete selected settlement_positions rows atomically. Caller must backup first."""
+        ids = [str(m) for m in (market_ids or []) if str(m)]
+        if not ids:
+            return 0
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                deleted = 0
+                for mid in ids:
+                    cur = self._conn.execute("DELETE FROM settlement_positions WHERE market_id = ?", (mid,))
+                    deleted += max(0, int(cur.rowcount or 0))
+                self._conn.execute("COMMIT")
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
+            return deleted
+
+    def delete_positions_and_reset_stair(self, market_ids: list[str], now: float | None = None) -> dict[str, Any]:
+        """Atomically delete stale display rows and reset STAIR state after a verified backup."""
+        ids = [str(m) for m in (market_ids or []) if str(m)]
+        ts = float(time.time() if now is None else now)
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                deleted = 0
+                for mid in ids:
+                    cur = self._conn.execute("DELETE FROM settlement_positions WHERE market_id = ?", (mid,))
+                    deleted += max(0, int(cur.rowcount or 0))
+
+                before_row = self._conn.execute("SELECT * FROM stair_state WHERE id = 1").fetchone()
+                before = dict(before_row) if before_row is not None else {
+                    "ladder_idx": 0, "last_market_id": None, "last_settlement_key": None, "last_pnl": 0.0,
+                }
+                self._conn.execute(
+                    "INSERT INTO stair_state (id, ladder_idx, last_market_id, last_settlement_key, last_pnl, updated_at) "
+                    "VALUES (1, 0, NULL, NULL, 0, ?) "
+                    "ON CONFLICT(id) DO UPDATE SET ladder_idx = 0, last_market_id = NULL, "
+                    "last_settlement_key = NULL, last_pnl = 0, updated_at = excluded.updated_at",
+                    (ts,),
+                )
+                self._conn.execute("COMMIT")
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
+            after_row = self._conn.execute("SELECT * FROM stair_state WHERE id = 1").fetchone()
+            after = dict(after_row) if after_row is not None else {"ladder_idx": 0}
+            stair_reset = {
+                "before": before,
+                "after": after,
+                "changed": int(before.get("ladder_idx") or 0) != 0 or bool(before.get("last_market_id")) or bool(before.get("last_settlement_key")),
+            }
+            return {"deleted": deleted, "stair_reset": stair_reset}
+
     @staticmethod
     def _next_stair_index(
         idx: int,
@@ -528,10 +617,12 @@ class AuxStore:
         daily_pnl_before: float,
         breaker_active: bool,
         settlement_key: str | None = None,
+        close_reason: str = "SETTLEMENT",
     ) -> dict[str, Any] | None:
         win = str(winning_outcome).upper()
         if win not in ("YES", "NO"):
             raise ValueError(f"无效结算结果：{winning_outcome}")
+        close_reason_norm = str(close_reason or "SETTLEMENT").strip().upper() or "SETTLEMENT"
         with self._lock:
             row = self._conn.execute("SELECT * FROM settlement_positions WHERE market_id = ?", (market_id,)).fetchone()
             if row is None:
@@ -544,7 +635,7 @@ class AuxStore:
                         key=key, source="SETTLEMENT", phase="SETTLED", market_id=market_id,
                         outcome=str(row["outcome"]), entry_price=float(row["entry_price"]), qty=float(row["remaining_qty"] or row["original_qty"]),
                         payout=float(row["payout"]), net_pnl=float(row["net_pnl"]), now=now, cfg=cfg,
-                        daily_pnl_before=daily_pnl_before, breaker_active=breaker_active, close_reason=str(row["close_reason"] or "SETTLEMENT"),
+                        daily_pnl_before=daily_pnl_before, breaker_active=breaker_active, close_reason=str(row["close_reason"] or close_reason_norm),
                         settlement_outcome=str(row["outcome_result"] or win),
                     )
             outcome = str(row["outcome"])
@@ -567,7 +658,7 @@ class AuxStore:
                 cfg=cfg,
                 daily_pnl_before=daily_pnl_before,
                 breaker_active=breaker_active,
-                close_reason="SETTLEMENT",
+                close_reason=close_reason_norm,
                 settlement_outcome=win,
             )
 

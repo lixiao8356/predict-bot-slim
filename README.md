@@ -305,6 +305,8 @@ EIP-712 实现已通过官方文档向量验证（`tests/test_signer.py` 与 `se
 | `GET /api/status` | 完整快照：`market / timeline / orderbook / breakeven / position / positions / orders / pnl_log / daily / daily_history / breaker / auth / logs / stats` 等 |
 | `POST /api/config` | 热更新策略参数；所有字段可选，未知字段 / 空 patch / 非法值返回 422 并保留原配置 |
 | `POST /api/toggle` | 单一启停：`{"running": true/false}` 显式；`{"running": null}`、`{}` 或缺省 Body 表示反转；停止时撤销全部未成交挂单 |
+| `POST /api/history_cleanup` | 安全清理历史结算生命周期记录：默认 `dry_run=true` 只预览；`dry_run=false` 必须 `confirm=true`；支持 `source=LIVE/SIM/ALL`、`keep_days` 与时间范围；变更前强制备份，备份失败中止；清理后重置 STAIR 第 1 档 |
+| `POST /api/history_pnl/reset` | 重置历史盈亏显示基线（`client_request_id` 幂等、`confirm=true`，变更前强制备份）；可带 `cleanup=true` 附带安全清理；不影响今日盈亏；重置 STAIR 第 1 档 |
 | `GET /api/health` | `{"ok": true, "running": bool, "dry_run": bool}` |
 | `GET /api/docs` | FastAPI Swagger 文档 |
 | `GET /api/openapi.json` | OpenAPI 描述 |
@@ -329,6 +331,46 @@ curl.exe -X POST http://127.0.0.1:8000/api/toggle -H "Content-Type: application/
 - `segments[].key ∈ entry / manage / stop / entry+stop`。
 - `breakeven.yes / breakeven.no`：`ask / bid / ask_size / bid_size / depth_usdt / breakeven_pct / discount_pct / meets_price / meets_depth / eligible`；`position` 为当前持仓的入场/TP/止损与百分比。
 - `breaker`：`{active, latched, trade_date, handled, max_daily_loss_usdt, realized_pnl}`；`daily` 额外含 `loss_used_usdt / loss_used_pct / buffer_usdt`。
+
+### 9.3 历史清理 / 重置（安全约束）
+
+1. **默认安全行为**
+   - `POST /api/history_cleanup` 缺省 `dry_run=true`：只返回匹配计划（`matched / would_prune / matched_market_ids`），不写库、不建备份、不改 STAIR。
+   - `dry_run=false` 必须显式 `confirm=true`；否则返回 `400`。
+   - `source` 仅允许 `LIVE / SIM / ALL`；`keep_days` 必须为非负数；可用 `start_ts/end_ts`（别名 `from_ts/to_ts/after_ts/before_ts`）限定时间范围。
+2. **强制备份与失败中止**
+   - `reset_history_pnl` 与正式 `cleanup_history_data` 在 ANY 写操作前生成时间戳 ZIP 备份（默认 `<db_dir>/backups/aux-backup-YYYYMMDD-HHMMSS.zip`），包含一致的 aux SQLite 快照（`*.aux.db`）与 sidecar meta。
+   - 备份失败直接返回 `backup_failed` / 抛出 `RuntimeError`，不删除任何记录、不重置任何状态。
+3. **清理范围与保留项**
+   - 只删除 `settlement_positions`（aux 库）中匹配来源、匹配时间且早于 `keep_days` 的 `SETTLED / MANUAL_CLOSED / CLOSED` 或 `EXPIRED_UNRESOLVED` 展示行。
+   - 始终保留：活跃持仓（`OPEN` 等）、未成交挂单、`orders`、结算账本、`daily_stats`、`state_store.py` 三表、历史盈亏/分来源重置基线、`.env` 与数据库结构；不修改 `state_store.py`。
+   - 清理完成后将 `stair_state` 重置为 `level=1, index=0, multiplier=ladder[0]`（清空 `last_market_id / last_settlement_key`，`last_pnl=0`）。
+   - 清理**不改变今日盈亏**，也**不改变历史盈亏重置基线**；返回体 `impact` 会明确给出前后对比。
+4. **历史盈亏重置**
+   - 只更新历史累计盈亏显示基线（`baseline_cumulative_pnl` 与分来源基线），不删除订单/成交/结算账本/日统计；今日 LIVE/SIM 盈亏保持不变。
+   - 重置后同样执行 STAIR 第 1 档复位；`client_request_id` 相同视为幂等重放，不重复备份或修改。
+5. **操作示例**
+
+```powershell
+# dry-run 预览（默认，不修改数据）
+curl.exe -X POST http://127.0.0.1:8000/api/history_cleanup -H "Content-Type: application/json" -d "{\"source\":\"LIVE\",\"keep_days\":7}"
+
+# 正式清理（必须 confirm=true；执行前自动备份）
+curl.exe -X POST http://127.0.0.1:8000/api/history_cleanup -H "Content-Type: application/json" -d "{\"dry_run\":false,\"confirm\":true,\"source\":\"SIM\",\"keep_days\":7}"
+
+# 重置历史盈亏基线（幂等；自动备份并重置 STAIR；可附带清理）
+curl.exe -X POST http://127.0.0.1:8000/api/history_pnl/reset -H "Content-Type: application/json" -d "{\"confirm\":true,\"client_request_id\":\"manual-001\",\"cleanup\":true,\"source\":\"ALL\",\"keep_days\":7}"
+```
+
+### 9.4 控制台 5 个核心字段数据来源
+
+| 界面字段 | 数据来源（`/api/status`） | 展示规则 |
+| --- | --- | --- |
+| 当前投入（USDT） | 活跃仓位 `positions[]` 中未结算/未终态的 `remaining_qty × avg_price`（或 `cost_usdt`）；分来源另由 `live/sim_settlement_positions[]` 活跃项核对 | 无活跃持仓严格显示 `0.0000 USDT`，已结算历史不计入 |
+| 开仓价格 | 活跃仓位 `avg_price / entry_price` | 4 位价格格式，无持仓显示 `--` |
+| 方向（买涨/买跌） | 活跃仓位 `outcome ∈ YES / NO` | `YES → 买涨 YES`，`NO → 买跌 NO` |
+| 当期最终盈亏 | 已结算仓位的 `net_pnl`（含 settlement 视图 `net_pnl`） | 未结算/待结算固定显示 `持仓中` 或 `持仓中（待结算）`，绝不以 0 冒充最终盈亏 |
+| 今日 LIVE / SIM 盈亏 | `live_today_realized_pnl` / `sim_today_realized_pnl`（后端按 `record_source` 严格分桶） | 分来源独立展示，互不串源 |
 
 ---
 
